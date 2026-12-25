@@ -20,6 +20,8 @@ sealed interface Msg {
     data class Pong(val time: Long) : Msg
     data object Bye : Msg
     data class Delay(val frames: Int) : Msg
+    /** Versões até a 1.1 não conhecem e ignoram. */
+    data class Emoji(val text: String) : Msg
 
     companion object { const val REJECT_VERSION = 1; const val REJECT_GAME = 2; const val REJECT_DESYNC = 3 }
 }
@@ -41,6 +43,7 @@ object Packets {
                 is Msg.Pong -> { writeByte(20); writeLong(m.time) }
                 Msg.Bye -> writeByte(21)
                 is Msg.Delay -> { writeByte(22); writeInt(m.frames) }
+                is Msg.Emoji -> { writeByte(23); writeUTF(m.text) }
             }
         }
     }.toByteArray()
@@ -64,6 +67,7 @@ object Packets {
                 20 -> Msg.Pong(readLong())
                 21 -> Msg.Bye
                 22 -> Msg.Delay(readInt())
+                23 -> Msg.Emoji(readUTF())
                 else -> null
             }
             m.takeIf { available() == 0 }

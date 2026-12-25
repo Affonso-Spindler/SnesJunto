@@ -23,6 +23,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.affonso.snesjunto.core.GameRenderer
@@ -57,12 +58,28 @@ fun GameScreen(vm: AppViewModel) {
             Icon(Icons.Default.Menu, "Menu", tint = Color.White.copy(alpha = .5f))
         }
         if (vm.menuOpen) GameMenu(vm) else if (vm.confirmLoad) ConfirmLoad(vm) else NetStatus(vm.netState)
+        if (vm.netState != null) {
+            vm.myEmoji?.let { EmojiBubble(it, "Você", Modifier.align(Alignment.TopStart)) }
+            vm.friendEmoji?.let { EmojiBubble(it, "Amigo", Modifier.align(Alignment.TopEnd)) }
+        }
         vm.endNotice?.let { EndDialog(vm, it) }
         vm.notice?.let {
             Surface(Modifier.align(Alignment.TopCenter).padding(top = 56.dp), color = Color.Black.copy(alpha = .75f), contentColor = Color.White, shape = MaterialTheme.shapes.medium) {
                 Text(it, Modifier.padding(horizontal = 20.dp, vertical = 10.dp))
             }
         }
+    }
+}
+
+/** Sem [Surface], que seguraria os toques dos botões L e R logo atrás. */
+@Composable
+private fun EmojiBubble(emoji: String, from: String, modifier: Modifier) {
+    Column(
+        modifier.padding(16.dp).background(Color.Black.copy(alpha = .6f), MaterialTheme.shapes.large).padding(horizontal = 14.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(emoji, fontSize = 44.sp, lineHeight = 52.sp)
+        Text(from, color = Color.White, style = MaterialTheme.typography.labelMedium)
     }
 }
 

@@ -40,10 +40,12 @@ class NetSessionTest {
         val link = FakeLink(); val core = FakeCore()
         var botao = 0
         val estados = ArrayList<NetState>()
+        val emojis = ArrayList<Pair<String, Boolean>>()
         val s = NetSession(link, core, isHost, versao, 60.0, { botao }, { agora }).also { n ->
             if (isHost) n.setGame("id1", "Super Bomberman")
             n.prepareGame = { id, _, pronto -> if (temJogo) n.setGame(id, "x"); pronto(temJogo) }
             n.onState = { estados.add(it) }
+            n.onEmoji = { emoji, meu -> emojis.add(emoji to meu) }
         }
         var proximo = 0.0
         fun passo() {
@@ -198,6 +200,32 @@ class NetSessionTest {
         val h = Lado(true); val g = Lado(false); par(h, g)
         h.link.onState(LinkState.Failed)
         assertEquals(NetState.Failed("Não foi possível conectar. Tentem outra rede."), h.estado)
+    }
+
+    @Test fun emojiApareceNosDoisSemMexerNaPartida() {
+        val (h, g) = partida()
+        h.s.sendEmoji("😜"); roda(1000, h, g)
+        g.s.sendEmoji("👍"); roda(1000, h, g)
+        assertEquals(listOf("😜" to true, "👍" to false), h.emojis)
+        assertEquals(listOf("😜" to false, "👍" to true), g.emojis)
+        assertEquals(1, h.core.carregados.size)
+        iguais(h, g)
+    }
+
+    @Test fun emojisSeguidosTemIntervaloMinimo() {
+        val (h, g) = partida()
+        repeat(20) { h.s.sendEmoji("😜"); roda(10, h, g) }
+        roda(500, h, g)
+        assertEquals(1, h.emojis.size); assertEquals(1, g.emojis.size)
+        h.s.sendEmoji("😜"); roda(100, h, g)
+        assertEquals(2, g.emojis.size)
+    }
+
+    @Test fun emojiNaoVaiSemConexaoNemAceitaTextoQualquer() {
+        val (h, g) = partida()
+        h.link.onMessage(Packets.encode(Msg.Emoji("um texto qualquer")))
+        desliga(h, g); h.s.sendEmoji("😜")
+        assertTrue(h.emojis.isEmpty())
     }
 
     @Test fun lixoNaRedeNaoDerruba() {

@@ -25,6 +25,8 @@ class NetSession(
 ) : InputSource {
     @Volatile var state: NetState = NetState.Connecting; private set
     var onState: (NetState) -> Unit = {}
+    /** Emoji para mostrar, e se fui eu que mandei. */
+    var onEmoji: (String, Boolean) -> Unit = { _, _ -> }
 
     /** Convidado: carregar o jogo (id, nome) e responder se conseguiu, chamando antes [setGame]. */
     var prepareGame: (String, String, (Boolean) -> Unit) -> Unit = { _, _, done -> done(false) }
@@ -40,6 +42,7 @@ class NetSession(
     private var lastSend = 0L
     private var waitingSince = NEVER
     private var disconnectedAt = NEVER
+    private var lastEmoji = NEVER
     private var iPaused = false
     private var peerPaused = false
     private val stalls = ArrayDeque<Long>()
@@ -75,6 +78,17 @@ class NetSession(
             if (!peerPaused) lockstep.clearPause()
             waitingSince = NEVER
             refreshState()
+        }
+    }
+
+    /** Não passa pelo jogo, então não afeta a sincronia. */
+    fun sendEmoji(emoji: String) = core.post {
+        val now = clock()
+        val connected = everConnected && disconnectedAt == NEVER
+        if (!finished && connected && (lastEmoji == NEVER || now - lastEmoji >= EMOJI_MS)) {
+            lastEmoji = now
+            send(Msg.Emoji(emoji))
+            onEmoji(emoji, true)
         }
     }
 
@@ -153,6 +167,7 @@ class NetSession(
             is Msg.Ping -> link.sendFast(Packets.encode(Msg.Pong(m.time)))
             is Msg.Pong -> if (probing) (clock() - m.time).takeIf { it in 0..5000 }?.let { rtts.add(it.toDouble()) }
             is Msg.Delay -> if (playing) raiseDelay(m.frames)
+            is Msg.Emoji -> if (Emojis.isKnown(m.text)) onEmoji(m.text, false)
             Msg.Bye -> finish(NetState.Ended("Seu amigo saiu da partida."))
         }
     }
@@ -309,6 +324,7 @@ class NetSession(
         const val RECONNECT_MS = 60_000L
         const val RESEND_MS = 8L
         const val WAITING_MS = 500L
+        const val EMOJI_MS = 600L        // segurar o dedo no botão não vira enxurrada
         const val STALL_MS = 8L          // espera que já se percebe como engasgo
         const val STALL_WINDOW_MS = 5_000L
         const val MAX_STALLS = 12

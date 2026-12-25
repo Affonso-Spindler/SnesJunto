@@ -17,6 +17,7 @@ import com.affonso.snesjunto.input.Gamepads
 import com.affonso.snesjunto.input.Shortcut
 import com.affonso.snesjunto.library.Game
 import com.affonso.snesjunto.library.GameLibrary
+import com.affonso.snesjunto.net.Emojis
 import com.affonso.snesjunto.net.InviteException
 import com.affonso.snesjunto.net.NetSession
 import com.affonso.snesjunto.net.NetState
@@ -63,6 +64,9 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     var menuOpen by mutableStateOf(false); private set
     /** Aviso curto sobre o jogo, sem interromper. */
     var notice by mutableStateOf<String?>(null); private set
+    /** Emojis da partida online na tela agora: o meu e o do amigo. */
+    var myEmoji by mutableStateOf<String?>(null); private set
+    var friendEmoji by mutableStateOf<String?>(null); private set
     /** Pergunta antes de o atalho R2 carregar o save rápido. */
     var confirmLoad by mutableStateOf(false); private set
     /** Situação da partida online, ou `null` no modo solo. */
@@ -75,6 +79,9 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     private var onlineJobs: Job? = null
     private var scanJob: Job? = null
     private var noticeJob: Job? = null
+    private var myEmojiJob: Job? = null
+    private var friendEmojiJob: Job? = null
+    private var lastPicked: String? = null
     private var visible = true
 
     init {
@@ -166,6 +173,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         val n = NetSession(l, s, isHost, Versions(PROTOCOL, SnesCore.coreVersion()), if (isHost) s.fps() else 60.0, ::readPad, SystemClock::elapsedRealtime)
         setup(n)
         n.onState = { state -> viewModelScope.launch { onNetState(n, s, state, isHost) } }
+        n.onEmoji = { emoji, mine -> viewModelScope.launch { if (net === n) showEmoji(emoji, mine) } }
         s.attach(n)
         net = n; link = l; netState = NetState.Connecting
         onlineJobs = viewModelScope.launch(Dispatchers.Default) { while (isActive) { s.post(n::tick); delay(50) } }
@@ -210,10 +218,25 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
 
     private fun onShortcut(shortcut: Shortcut) {
         if (!inGame) return
-        if (net != null) return toast("O save rápido não funciona na partida online.")
+        net?.let { n ->
+            // Na partida online um save tiraria os dois de sincronia; os botões viram emojis.
+            val emoji = Emojis.pick(if (shortcut == Shortcut.SAVE) Emojis.FRIENDLY else Emojis.TEASE, lastPicked)
+            lastPicked = emoji
+            return n.sendEmoji(emoji)
+        }
         when (shortcut) {
             Shortcut.SAVE -> toastSave()
             Shortcut.LOAD -> if (session?.hasQuickSave() == true) { confirmLoad = true; session?.pause() } else toast("Este jogo ainda não tem save rápido.")
+        }
+    }
+
+    private fun showEmoji(emoji: String, mine: Boolean) {
+        if (mine) {
+            myEmojiJob?.cancel()
+            myEmojiJob = viewModelScope.launch { myEmoji = emoji; delay(EMOJI_ON_SCREEN_MS); myEmoji = null }
+        } else {
+            friendEmojiJob?.cancel()
+            friendEmojiJob = viewModelScope.launch { friendEmoji = emoji; delay(EMOJI_ON_SCREEN_MS); friendEmoji = null }
         }
     }
 
@@ -283,5 +306,8 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() { link?.close(); session?.close(); gamepads.close() }
 
-    private companion object { const val OFFLINE_BUILD = "Esta versão do app ainda não tem o modo online." }
+    private companion object {
+        const val OFFLINE_BUILD = "Esta versão do app ainda não tem o modo online."
+        const val EMOJI_ON_SCREEN_MS = 2500L
+    }
 }
