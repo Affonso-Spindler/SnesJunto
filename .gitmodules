@@ -1,0 +1,3 @@
+[submodule "app/src/main/cpp/snes9x"]
+	path = app/src/main/cpp/snes9x
+	url = https://github.com/libretro/snes9x.git

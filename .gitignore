@@ -1,0 +1,15 @@
+.gradle/
+build/
+.cxx/
+local.properties
+.idea/
+.kotlin/
+.superpowers/
+node_modules/
+.wrangler/
+.dev.vars
+*.jks
+*.keystore
+keystore.properties
+*.sfc
+*.smc
