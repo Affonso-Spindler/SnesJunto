@@ -22,5 +22,6 @@ target_compile_definitions(retro PRIVATE ANDROID __LIBRETRO__ SKIP_STDIO_REDEFIN
 # Sem fusão de operações em ponto flutuante: o resultado precisa ser igual nos dois aparelhos.
 target_compile_options(retro PRIVATE -w -ffp-contract=off)
 
-add_library(snesjunto SHARED core_bridge.cpp)
-target_link_libraries(snesjunto retro log android)
+find_package(oboe REQUIRED CONFIG)
+add_library(snesjunto SHARED core_bridge.cpp audio_out.cpp)
+target_link_libraries(snesjunto retro oboe::oboe log android)

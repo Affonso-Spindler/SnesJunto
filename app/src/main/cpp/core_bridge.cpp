@@ -1,10 +1,14 @@
 // Ponte entre o Kotlin e o núcleo Snes9x (API libretro). O núcleo usa estado global:
 // tudo aqui deve ser chamado por uma única thread.
 #include <jni.h>
+#include <algorithm>
 #include <cstdint>
+#include <cstring>
 #include <map>
+#include <mutex>
 #include <string>
 #include <vector>
+#include "audio_out.h"
 #include "libretro.h"
 
 namespace {
@@ -12,6 +16,12 @@ namespace {
 std::vector<uint8_t> g_rom;  // o núcleo pode ler a ROM no lugar: precisa viver até unload
 std::map<std::string, std::string> g_options;
 int16_t g_pads[2];
+std::mutex g_frameLock;  // o quadro é lido pela thread de desenho
+std::vector<uint16_t> g_frame;
+unsigned g_frameWidth = 0, g_frameHeight = 0;
+bool g_frameFresh = false;
+constexpr size_t kMaxPixels = 1024 * 512;  // igual a SnesCore.FRAME_BYTES / 2
+
 bool g_initialized = false;
 bool g_loaded = false;
 
@@ -51,9 +61,27 @@ bool onEnvironment(unsigned cmd, void* data) {
     }
 }
 
-void onVideo(const void*, unsigned, unsigned, size_t) {}
-void onAudioSample(int16_t, int16_t) {}
-size_t onAudio(const int16_t*, size_t frames) { return frames; }
+void onVideo(const void* data, unsigned width, unsigned height, size_t pitch) {
+    if (!data || !width || !height || (size_t) width * height > kMaxPixels) return;
+    std::lock_guard<std::mutex> lock(g_frameLock);
+    g_frame.resize((size_t) width * height);
+    for (unsigned y = 0; y < height; ++y)
+        memcpy(&g_frame[(size_t) y * width], static_cast<const uint8_t*>(data) + y * pitch, width * 2);
+    g_frameWidth = width;
+    g_frameHeight = height;
+    g_frameFresh = true;
+}
+
+size_t onAudio(const int16_t* samples, size_t frames) {
+    audio::write(samples, frames);
+    return frames;
+}
+
+void onAudioSample(int16_t left, int16_t right) {
+    const int16_t pair[2] = {left, right};
+    onAudio(pair, 1);
+}
+
 void onPoll() {}
 
 int16_t onInput(unsigned port, unsigned device, unsigned, unsigned id) {
@@ -172,3 +200,22 @@ FN(jstring, coreVersion)(JNIEnv* env, jobject) {
     retro_get_system_info(&info);
     return env->NewStringUTF(info.library_version);
 }
+
+FN(jint, copyFrame)(JNIEnv* env, jobject, jobject target) {
+    auto* out = env->GetDirectBufferAddress(target);
+    std::lock_guard<std::mutex> lock(g_frameLock);
+    if (!g_frameFresh || !out || env->GetDirectBufferCapacity(target) < (jlong) g_frame.size() * 2) return 0;
+    memcpy(out, g_frame.data(), g_frame.size() * 2);
+    g_frameFresh = false;
+    return (jint) (g_frameWidth << 16 | g_frameHeight);
+}
+
+FN(void, audioStart)(JNIEnv*, jobject) {
+    if (!g_loaded) return;
+    retro_system_av_info info{};
+    retro_get_system_av_info(&info);
+    audio::start((int) (info.timing.sample_rate + 0.5));
+}
+
+FN(void, audioStop)(JNIEnv*, jobject) { audio::stop(); }
+FN(jdouble, audioFill)(JNIEnv*, jobject) { return audio::fill(); }
