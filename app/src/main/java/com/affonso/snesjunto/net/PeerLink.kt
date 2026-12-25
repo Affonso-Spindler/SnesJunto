@@ -198,6 +198,7 @@ class PeerLink(
         const val RELIABLE = "controle"
         const val ATTEMPT_S = 12L
         const val MAX_ATTEMPTS = 3
-        const val FIRST_CONNECTION_S = 45L
+        // Folga para o host voltar do app de mensagens, onde o Android pode congelar o jogo.
+        const val FIRST_CONNECTION_S = 180L
     }
 }

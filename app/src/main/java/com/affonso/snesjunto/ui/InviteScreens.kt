@@ -44,6 +44,7 @@ fun InviteScreen(vm: AppViewModel, invite: Screen.Invite) {
             CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
             Text(if (vm.netState == NetState.Syncing) "Seu amigo entrou. Preparando…" else "Aguardando amigo…")
         }
+        Text("Depois de mandar o código, volte para esta tela.", textAlign = TextAlign.Center)
         TextButton(vm::leaveGame) { Text("Cancelar") }
     }
 }
@@ -62,7 +63,9 @@ fun JoinScreen(vm: AppViewModel, join: Screen.Join) {
         if (join.connecting) Row(Modifier, Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
             CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
             Text(if (vm.netState == NetState.Syncing) "Conectado. Preparando o jogo…" else "Conectando…")
-        } else Button({ vm.join(code) }, enabled = code.isNotBlank()) { Text("Entrar") }
+        }
+        if (join.connecting) Text("Quem convidou precisa estar com o SnesJunto aberto na tela.", textAlign = TextAlign.Center)
+        else Button({ vm.join(code) }, enabled = code.isNotBlank()) { Text("Entrar") }
         TextButton(vm::leaveGame) { Text("Cancelar") }
     }
 }

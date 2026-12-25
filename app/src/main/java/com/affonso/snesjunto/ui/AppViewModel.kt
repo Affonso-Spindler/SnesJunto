@@ -38,6 +38,7 @@ private const val PROTOCOL = 1
 sealed interface Screen {
     data object Library : Screen
     data object Settings : Screen
+    data object Licenses : Screen
     data object Playing : Screen
     /** Host: mostra o código e espera o amigo. */
     data class Invite(val code: String, val gameName: String) : Screen
@@ -133,14 +134,14 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         screen = Screen.Join(connecting = true)
         try {
             val ticket = server.join(code)
+            if (screen !is Screen.Join) return@whenIdle // cancelou enquanto conectava
             val s = GameSession(store, ::readPad).also { session = it }
             startOnline(server, ticket, s, isHost = false) { n ->
                 n.prepareGame = { id, name, done -> viewModelScope.launch { done(prepareGuest(s, n, id, name)) } }
             }
         } catch (e: InviteException) {
             session?.close(); session = null
-            screen = Screen.Join(connecting = false)
-            message = e.message
+            if (screen is Screen.Join) { screen = Screen.Join(connecting = false); message = e.message }
         }
     }
 
@@ -154,6 +155,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
 
     private suspend fun startOnline(server: SignalingClient, ticket: Ticket, s: GameSession, isHost: Boolean, setup: (NetSession) -> Unit) {
         val ice = server.iceServers(ticket)
+        if (session !== s) return // cancelou enquanto conectava
         val l = PeerLink(app, server.open(ticket), ice, isHost)
         val n = NetSession(l, s, isHost, Versions(PROTOCOL, SnesCore.coreVersion()), if (isHost) s.fps() else 60.0, ::readPad, SystemClock::elapsedRealtime)
         setup(n)
@@ -236,6 +238,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     fun openSettings() { screen = Screen.Settings }
+    fun openLicenses() { screen = Screen.Licenses }
     fun closeSettings() { screen = Screen.Library }
 
     fun onVisible(isVisible: Boolean) {

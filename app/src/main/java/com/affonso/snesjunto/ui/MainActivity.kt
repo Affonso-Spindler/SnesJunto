@@ -39,6 +39,7 @@ class MainActivity : ComponentActivity() {
                         is Screen.Join -> JoinScreen(vm, screen)
                         Screen.Library -> LibraryScreen(vm)
                         Screen.Settings -> SettingsScreen(vm)
+                        Screen.Licenses -> LicensesScreen(vm)
                         Screen.Playing -> GameScreen(vm)
                     }
                     MessageDialog(vm)

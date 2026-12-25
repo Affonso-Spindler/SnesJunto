@@ -12,7 +12,9 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.affonso.snesjunto.R
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.affonso.snesjunto.input.Buttons
 import com.affonso.snesjunto.input.GamepadMapper
@@ -43,11 +45,12 @@ fun SettingsScreen(vm: AppViewModel) {
 
     Scaffold(topBar = {
         TopAppBar(
-            title = { Text("Controle") },
+            title = { Text("Configurações") },
             navigationIcon = { IconButton(vm::closeSettings) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Voltar") } },
         )
     }) { padding ->
         LazyColumn(Modifier.padding(padding).fillMaxSize()) {
+            item { ListItem({ Text("Licenças") }, Modifier.clickable(onClick = vm::openLicenses)); HorizontalDivider() }
             if (pad == null) {
                 item { Text("Nenhum controle conectado. Pareie o controle nas configurações de Bluetooth do Android e ele aparece aqui.", Modifier.padding(24.dp)) }
                 return@LazyColumn
@@ -73,6 +76,24 @@ fun SettingsScreen(vm: AppViewModel) {
             item {
                 TextButton({ mapping = GamepadMapper.DEFAULT; vm.gamepads.saveMapping(pad, mapping); waiting = null }, Modifier.padding(16.dp)) { Text("Restaurar padrão") }
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LicensesScreen(vm: AppViewModel) {
+    BackHandler(onBack = vm::openSettings)
+    val context = LocalContext.current
+    val lines = remember { context.resources.openRawResource(R.raw.licencas).bufferedReader().use { it.readLines() } }
+    Scaffold(topBar = {
+        TopAppBar(
+            title = { Text("Licenças") },
+            navigationIcon = { IconButton(vm::openSettings) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Voltar") } },
+        )
+    }) { padding ->
+        LazyColumn(Modifier.padding(padding).fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
+            items(lines) { Text(it, style = MaterialTheme.typography.bodySmall) }
         }
     }
 }
