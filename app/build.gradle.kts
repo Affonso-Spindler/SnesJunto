@@ -23,7 +23,6 @@ android {
         versionCode = 1
         versionName = "0.9"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         // Release sempre: o núcleo sem otimização não atinge a velocidade do console.
         externalNativeBuild { cmake { arguments += listOf("-DCMAKE_BUILD_TYPE=Release", "-DANDROID_STL=c++_shared") } }
     }
@@ -35,7 +34,18 @@ android {
             keyPassword = signing.getProperty("password")
         }
     }
-    buildTypes { release { signingConfig = signingConfigs.findByName("release") } }
+    buildTypes {
+        debug { ndk { abiFilters += listOf("arm64-v8a", "x86_64") } }
+        release {
+            signingConfig = signingConfigs.findByName("release")
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            // Só celulares; -PreleaseAbi=x86_64 gera a mesma versão para testar no emulador.
+            ndk { abiFilters += providers.gradleProperty("releaseAbi").getOrElse("arm64-v8a") }
+        }
+    }
+    packaging { jniLibs { useLegacyPackaging = true } } // compacta as bibliotecas nativas no APK
     externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" } }
     buildFeatures { compose = true; buildConfig = true; prefab = true }
     compileOptions {
