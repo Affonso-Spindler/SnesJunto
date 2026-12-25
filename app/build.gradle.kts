@@ -20,8 +20,8 @@ android {
         applicationId = "com.affonso.snesjunto"
         minSdk = 29
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.9"
+        versionCode = 2
+        versionName = "1.0"
         // Endereço do servidor de convites; vazio desativa o online.
         buildConfigField("String", "SERVER_URL", "\"${providers.gradleProperty("snesjunto.serverUrl").getOrElse("")}\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
