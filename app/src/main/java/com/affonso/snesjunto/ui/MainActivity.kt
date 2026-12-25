@@ -1,0 +1,77 @@
+package com.affonso.snesjunto.ui
+
+import android.content.pm.ActivityInfo
+import android.os.Bundle
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+
+class MainActivity : ComponentActivity() {
+    private val vm: AppViewModel by viewModels()
+
+    /** Enquanto a tela de configuração espera uma tecla, ela vem para cá. */
+    var captureKey: ((KeyEvent) -> Unit)? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            MaterialTheme(darkColorScheme(primary = Color(0xFFB9AEFF), secondary = Color(0xFFCAC3DC))) {
+                Surface(Modifier.fillMaxSize()) {
+                    val playing = vm.screen == Screen.Playing
+                    LaunchedEffect(playing) { setGameMode(playing) }
+                    when (vm.screen) {
+                        Screen.Library -> LibraryScreen(vm)
+                        Screen.Settings -> SettingsScreen(vm)
+                        Screen.Playing -> GameScreen(vm)
+                    }
+                    MessageDialog(vm)
+                }
+            }
+        }
+    }
+
+    private fun setGameMode(on: Boolean) {
+        requestedOrientation = if (on) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        WindowCompat.getInsetsController(window, window.decorView).run {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            if (on) hide(WindowInsetsCompat.Type.systemBars()) else show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    private val inGame get() = vm.screen == Screen.Playing && !vm.menuOpen && vm.message == null
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        captureKey?.let { capture ->
+            if (event.keyCode != KeyEvent.KEYCODE_BACK) {
+                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) capture(event)
+                return true
+            }
+        }
+        if (inGame && vm.gamepads.onKey(event)) return true
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        if (inGame && vm.gamepads.onMotion(event)) return true
+        return super.dispatchGenericMotionEvent(event)
+    }
+
+    override fun onStart() { super.onStart(); vm.onVisible(true) }
+    override fun onStop() { vm.onVisible(false); super.onStop() }
+}

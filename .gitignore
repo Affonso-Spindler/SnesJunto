@@ -13,3 +13,4 @@ node_modules/
 keystore.properties
 *.sfc
 *.smc
+dist/

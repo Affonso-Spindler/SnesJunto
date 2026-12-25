@@ -1,0 +1,78 @@
+package com.affonso.snesjunto.ui
+
+import android.view.KeyEvent
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.affonso.snesjunto.input.Buttons
+import com.affonso.snesjunto.input.GamepadMapper
+import com.affonso.snesjunto.input.PadMapping
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(vm: AppViewModel) {
+    BackHandler(onBack = vm::closeSettings)
+    val activity = LocalActivityResultRegistryOwner.current as MainActivity
+    val pads by vm.gamepads.connected.collectAsStateWithLifecycle()
+    var selected by remember { mutableStateOf<String?>(null) }
+    val pad = pads.firstOrNull { it.model == selected } ?: pads.firstOrNull()
+    var mapping by remember(pad?.model) { mutableStateOf(pad?.let(vm.gamepads::mappingFor) ?: GamepadMapper.DEFAULT) }
+    var waiting by remember(pad?.model) { mutableStateOf<Int?>(null) }
+
+    DisposableEffect(waiting, pad) {
+        val button = waiting
+        if (button != null && pad != null) activity.captureKey = { event ->
+            if (event.deviceId == pad.deviceId) {
+                mapping = PadMapping.assign(mapping, event.keyCode, button)
+                vm.gamepads.saveMapping(pad, mapping)
+                waiting = null
+            }
+        }
+        onDispose { activity.captureKey = null }
+    }
+
+    Scaffold(topBar = {
+        TopAppBar(
+            title = { Text("Controle") },
+            navigationIcon = { IconButton(vm::closeSettings) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Voltar") } },
+        )
+    }) { padding ->
+        LazyColumn(Modifier.padding(padding).fillMaxSize()) {
+            if (pad == null) {
+                item { Text("Nenhum controle conectado. Pareie o controle nas configurações de Bluetooth do Android e ele aparece aqui.", Modifier.padding(24.dp)) }
+                return@LazyColumn
+            }
+            items(pads, key = { it.deviceId }) { p ->
+                ListItem(
+                    headlineContent = { Text(p.name) },
+                    leadingContent = { RadioButton(p == pad, { selected = p.model }) },
+                    modifier = Modifier.clickable { selected = p.model },
+                )
+            }
+            item { HorizontalDivider(); Text("Toque em um botão do SNES e aperte o botão desejado no controle.", Modifier.padding(16.dp)) }
+            items(Buttons.NAMES.entries.toList(), key = { it.key }) { (button, name) ->
+                val key = mapping.entries.firstOrNull { it.value == button }?.key
+                ListItem(
+                    headlineContent = { Text(name) },
+                    trailingContent = {
+                        Text(if (waiting == button) "Aperte agora…" else key?.let { KeyEvent.keyCodeToString(it).removePrefix("KEYCODE_").removePrefix("BUTTON_") } ?: "—")
+                    },
+                    modifier = Modifier.clickable { waiting = if (waiting == button) null else button },
+                )
+            }
+            item {
+                TextButton({ mapping = GamepadMapper.DEFAULT; vm.gamepads.saveMapping(pad, mapping); waiting = null }, Modifier.padding(16.dp)) { Text("Restaurar padrão") }
+            }
+        }
+    }
+}
