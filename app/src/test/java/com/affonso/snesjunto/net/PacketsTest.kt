@@ -8,7 +8,7 @@ import org.junit.Test
 class PacketsTest {
     @Test fun idaEVolta() {
         for (m in listOf(
-            Msg.Hello(1, "1.63 af870e0", "abc", "Bomberman é ótimo"), Msg.Reject("motivo"),
+            Msg.Hello(1, "1.63 af870e0", "abc", "Bomberman é ótimo"), Msg.Reject(Msg.REJECT_GAME), Msg.Delay(5),
             Msg.StateBegin(2, 300, 4, 1000, 3), Msg.Ready(2), Msg.Start(2), Msg.Hash(1, 600, -5L),
             Msg.Pause(90), Msg.Resume, Msg.Ping(123L), Msg.Pong(123L), Msg.Bye,
         )) assertEquals(m, Packets.decode(Packets.encode(m)))

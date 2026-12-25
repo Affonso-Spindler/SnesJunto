@@ -8,7 +8,7 @@ import java.io.IOException
 /** Mensagens de controle da partida. Os comandos de jogo usam o formato próprio de [Lockstep]. */
 sealed interface Msg {
     data class Hello(val protocol: Int, val core: String, val gameId: String, val gameName: String) : Msg
-    data class Reject(val reason: String) : Msg
+    data class Reject(val reason: Int) : Msg
     data class StateBegin(val epoch: Int, val frame: Int, val delay: Int, val size: Int, val chunks: Int) : Msg
     class StateChunk(val epoch: Int, val index: Int, val data: ByteArray) : Msg
     data class Ready(val epoch: Int) : Msg
@@ -19,6 +19,9 @@ sealed interface Msg {
     data class Ping(val time: Long) : Msg
     data class Pong(val time: Long) : Msg
     data object Bye : Msg
+    data class Delay(val frames: Int) : Msg
+
+    companion object { const val REJECT_VERSION = 1; const val REJECT_GAME = 2; const val REJECT_DESYNC = 3 }
 }
 
 object Packets {
@@ -26,7 +29,7 @@ object Packets {
         with(DataOutputStream(bytes)) {
             when (m) {
                 is Msg.Hello -> { writeByte(10); writeInt(m.protocol); writeUTF(m.core); writeUTF(m.gameId); writeUTF(m.gameName) }
-                is Msg.Reject -> { writeByte(11); writeUTF(m.reason) }
+                is Msg.Reject -> { writeByte(11); writeInt(m.reason) }
                 is Msg.StateBegin -> { writeByte(12); writeInt(m.epoch); writeInt(m.frame); writeInt(m.delay); writeInt(m.size); writeInt(m.chunks) }
                 is Msg.StateChunk -> { writeByte(13); writeInt(m.epoch); writeInt(m.index); writeInt(m.data.size); write(m.data) }
                 is Msg.Ready -> { writeByte(14); writeInt(m.epoch) }
@@ -37,6 +40,7 @@ object Packets {
                 is Msg.Ping -> { writeByte(19); writeLong(m.time) }
                 is Msg.Pong -> { writeByte(20); writeLong(m.time) }
                 Msg.Bye -> writeByte(21)
+                is Msg.Delay -> { writeByte(22); writeInt(m.frames) }
             }
         }
     }.toByteArray()
@@ -45,7 +49,7 @@ object Packets {
         with(DataInputStream(data.inputStream())) {
             val m: Msg? = when (readByte().toInt()) {
                 10 -> Msg.Hello(readInt(), readUTF(), readUTF(), readUTF())
-                11 -> Msg.Reject(readUTF())
+                11 -> Msg.Reject(readInt())
                 12 -> Msg.StateBegin(readInt(), readInt(), readInt(), readInt(), readInt())
                 13 -> {
                     val epoch = readInt(); val index = readInt(); val size = readInt()
@@ -59,6 +63,7 @@ object Packets {
                 19 -> Msg.Ping(readLong())
                 20 -> Msg.Pong(readLong())
                 21 -> Msg.Bye
+                22 -> Msg.Delay(readInt())
                 else -> null
             }
             m.takeIf { available() == 0 }
