@@ -57,8 +57,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private val inGame get() = vm.screen == Screen.Playing && !vm.menuOpen && vm.message == null && vm.endNotice == null
-
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         captureKey?.let { capture ->
             if (event.keyCode != KeyEvent.KEYCODE_BACK) {
@@ -66,12 +64,22 @@ class MainActivity : ComponentActivity() {
                 return true
             }
         }
-        if (inGame && vm.gamepads.onKey(event)) return true
+        if (vm.confirmLoad && KeyEvent.isGamepadButton(event.keyCode)) {
+            vm.gamepads.trackKey(event)
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) when (event.keyCode) {
+                KeyEvent.KEYCODE_BUTTON_A -> vm.answerLoad(true)
+                KeyEvent.KEYCODE_BUTTON_B -> vm.answerLoad(false)
+            }
+            return true
+        }
+        if (vm.screen == Screen.Playing) vm.gamepads.trackKey(event)
+        if (vm.inGame && vm.gamepads.onKey(event)) return true
         return super.dispatchKeyEvent(event)
     }
 
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
-        if (inGame && vm.gamepads.onMotion(event)) return true
+        if (vm.screen == Screen.Playing) vm.gamepads.trackMotion(event)
+        if (vm.inGame && vm.gamepads.onMotion(event)) return true
         return super.dispatchGenericMotionEvent(event)
     }
 

@@ -32,7 +32,7 @@ import com.affonso.snesjunto.net.NetState
 @Composable
 fun GameScreen(vm: AppViewModel) {
     val pads by vm.gamepads.connected.collectAsStateWithLifecycle()
-    BackHandler { if (vm.menuOpen) vm.closeMenu() else vm.openMenu() }
+    BackHandler { if (vm.confirmLoad) vm.answerLoad(false) else if (vm.menuOpen) vm.closeMenu() else vm.openMenu() }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(factory = { context ->
@@ -56,8 +56,13 @@ fun GameScreen(vm: AppViewModel) {
         IconButton(vm::openMenu, Modifier.align(Alignment.TopCenter)) {
             Icon(Icons.Default.Menu, "Menu", tint = Color.White.copy(alpha = .5f))
         }
-        if (vm.menuOpen) GameMenu(vm) else NetStatus(vm.netState)
+        if (vm.menuOpen) GameMenu(vm) else if (vm.confirmLoad) ConfirmLoad(vm) else NetStatus(vm.netState)
         vm.endNotice?.let { EndDialog(vm, it) }
+        vm.notice?.let {
+            Surface(Modifier.align(Alignment.TopCenter).padding(top = 56.dp), color = Color.Black.copy(alpha = .75f), contentColor = Color.White, shape = MaterialTheme.shapes.medium) {
+                Text(it, Modifier.padding(horizontal = 20.dp, vertical = 10.dp))
+            }
+        }
     }
 }
 
@@ -108,6 +113,21 @@ private fun GameMenu(vm: AppViewModel) {
                     OutlinedButton(vm::quickLoad, Modifier.fillMaxWidth(), enabled = canLoad) { Text("Carregar") }
                 }
                 TextButton(vm::leaveGame, Modifier.fillMaxWidth()) { Text(if (vm.netState == null) "Sair do jogo" else "Sair da partida") }
+            }
+        }
+    }
+}
+
+/** Na própria tela, e não em um diálogo, para que A e B do controle também respondam. */
+@Composable
+private fun ConfirmLoad(vm: AppViewModel) {
+    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .7f)), Alignment.Center) {
+        Card(Modifier.width(320.dp)) {
+            Column(Modifier.padding(20.dp), Arrangement.spacedBy(8.dp)) {
+                Text("Carregar o último save?", style = MaterialTheme.typography.titleLarge)
+                Text("O que você jogou depois dele será perdido.")
+                Button({ vm.answerLoad(true) }, Modifier.fillMaxWidth()) { Text("Carregar (A)") }
+                OutlinedButton({ vm.answerLoad(false) }, Modifier.fillMaxWidth()) { Text("Cancelar (B)") }
             }
         }
     }

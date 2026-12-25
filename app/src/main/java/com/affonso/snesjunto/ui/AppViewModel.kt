@@ -4,7 +4,6 @@ import android.app.Application
 import android.net.Uri
 import android.os.SystemClock
 import android.util.Log
-import android.widget.Toast
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -15,6 +14,7 @@ import com.affonso.snesjunto.core.GameSession
 import com.affonso.snesjunto.core.SaveStore
 import com.affonso.snesjunto.core.SnesCore
 import com.affonso.snesjunto.input.Gamepads
+import com.affonso.snesjunto.input.Shortcut
 import com.affonso.snesjunto.library.Game
 import com.affonso.snesjunto.library.GameLibrary
 import com.affonso.snesjunto.net.InviteException
@@ -61,6 +61,10 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     var loading by mutableStateOf(true); private set
     var message by mutableStateOf<String?>(null)
     var menuOpen by mutableStateOf(false); private set
+    /** Aviso curto sobre o jogo, sem interromper. */
+    var notice by mutableStateOf<String?>(null); private set
+    /** Pergunta antes de o atalho R2 carregar o save rápido. */
+    var confirmLoad by mutableStateOf(false); private set
     /** Situação da partida online, ou `null` no modo solo. */
     var netState by mutableStateOf<NetState?>(null); private set
     var endNotice by mutableStateOf<EndNotice?>(null); private set
@@ -70,9 +74,11 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     private var link: PeerLink? = null
     private var onlineJobs: Job? = null
     private var scanJob: Job? = null
+    private var noticeJob: Job? = null
     private var visible = true
 
     init {
+        gamepads.onShortcut = ::onShortcut
         gamepads.onDisconnected = { if (screen == Screen.Playing && net == null) openMenu() }
         refresh()
     }
@@ -199,8 +205,27 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { loading = true; try { block() } finally { loading = false } }
     }
 
+    /** Se os botões do controle vão para o jogo, e não para um menu ou aviso. */
+    val inGame get() = screen == Screen.Playing && !menuOpen && !confirmLoad && message == null && endNotice == null
+
+    private fun onShortcut(shortcut: Shortcut) {
+        if (!inGame) return
+        if (net != null) return toast("O save rápido não funciona na partida online.")
+        when (shortcut) {
+            Shortcut.SAVE -> toastSave()
+            Shortcut.LOAD -> if (session?.hasQuickSave() == true) { confirmLoad = true; session?.pause() } else toast("Este jogo ainda não tem save rápido.")
+        }
+    }
+
+    fun answerLoad(load: Boolean) {
+        if (!confirmLoad) return
+        confirmLoad = false
+        if (load) quickLoad() else closeMenu()
+    }
+
     fun openMenu() {
         if (endNotice != null) return
+        confirmLoad = false
         menuOpen = true
         net?.pause() ?: session?.pause()
         session?.flush()
@@ -212,9 +237,13 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         if (visible) net?.resume() ?: session?.resume()
     }
 
-    fun quickSave() { toast(if (session?.quickSave() == true) "Jogo salvo." else "Não foi possível salvar."); closeMenu() }
+    fun quickSave() { toastSave(); closeMenu() }
+    private fun toastSave() = toast(if (session?.quickSave() == true) "Jogo salvo." else "Não foi possível salvar.")
     fun quickLoad() { if (session?.quickLoad() != true) toast("Não foi possível carregar."); closeMenu() }
-    private fun toast(text: String) = Toast.makeText(app, text, Toast.LENGTH_SHORT).show()
+    private fun toast(text: String) {
+        noticeJob?.cancel()
+        noticeJob = viewModelScope.launch { notice = text; delay(1800); notice = null }
+    }
 
     /** Sai do jogo, do convite ou da tela de código. */
     fun leaveGame() {
@@ -233,6 +262,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         session = null
         gamepads.mapper.releaseAll()
         menuOpen = false
+        confirmLoad = false
         screen = Screen.Library
         s?.close()
     }
@@ -244,10 +274,10 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     fun onVisible(isVisible: Boolean) {
         visible = isVisible
         if (!isVisible) {
-            gamepads.mapper.releaseAll()
+            gamepads.reset()
             if (screen == Screen.Playing) { net?.pause() ?: session?.pause(); session?.flush() }
         } else if (screen == Screen.Playing) {
-            if (!menuOpen && endNotice == null) net?.resume() ?: session?.resume()
+            if (inGame) net?.resume() ?: session?.resume()
         } else if (screen == Screen.Library && session == null) refresh()
     }
 

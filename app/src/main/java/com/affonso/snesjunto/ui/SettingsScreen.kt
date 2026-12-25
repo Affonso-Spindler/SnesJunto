@@ -62,7 +62,7 @@ fun SettingsScreen(vm: AppViewModel) {
                     modifier = Modifier.clickable { selected = p.model },
                 )
             }
-            item { HorizontalDivider(); Text("Toque em um botão do SNES e aperte o botão desejado no controle.", Modifier.padding(16.dp)) }
+            item { HorizontalDivider(); Text("No jogo, L2 salva e R2 carrega o último save, perguntando antes.", Modifier.padding(16.dp, 16.dp, 16.dp, 0.dp)); Text("Toque em um botão do SNES e aperte o botão desejado no controle.", Modifier.padding(16.dp)) }
             items(Buttons.NAMES.entries.toList(), key = { it.key }) { (button, name) ->
                 val key = mapping.entries.firstOrNull { it.value == button }?.key
                 ListItem(

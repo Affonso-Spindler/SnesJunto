@@ -19,6 +19,10 @@ class Gamepads(context: Context) : InputManager.InputDeviceListener {
     private val _connected = MutableStateFlow<List<Pad>>(emptyList())
     val connected: StateFlow<List<Pad>> = _connected
     val mapper = GamepadMapper()
+    private val triggers = Triggers()
+
+    /** L2/R2 apertados. Se a pessoa usou a tecla para um botão do SNES, vale o botão. */
+    var onShortcut: (Shortcut) -> Unit = {}
 
     /** Chamado quando um controle some; o jogo solo usa isso para pausar. */
     var onDisconnected: () -> Unit = {}
@@ -36,6 +40,29 @@ class Gamepads(context: Context) : InputManager.InputDeviceListener {
         prefs.edit().putString(pad.model, PadMapping.format(mapping)).apply()
         refresh()
     }
+
+    /** Acompanha L2/R2 também com o jogo pausado, para não perder quando são soltos. */
+    fun trackKey(event: KeyEvent) {
+        if (event.repeatCount == 0) fire(event.deviceId, triggers.onKey(event.deviceId, event.keyCode, event.action == KeyEvent.ACTION_DOWN))
+    }
+
+    fun trackMotion(event: MotionEvent) {
+        if (!event.isFromSource(InputDevice.SOURCE_JOYSTICK) || event.action != MotionEvent.ACTION_MOVE) return
+        fire(event.deviceId, triggers.onAxes(
+            event.deviceId,
+            maxOf(event.getAxisValue(MotionEvent.AXIS_LTRIGGER), event.getAxisValue(MotionEvent.AXIS_BRAKE)),
+            maxOf(event.getAxisValue(MotionEvent.AXIS_RTRIGGER), event.getAxisValue(MotionEvent.AXIS_GAS)),
+        ))
+    }
+
+    private fun fire(deviceId: Int, shortcuts: List<Shortcut>) {
+        if (shortcuts.isEmpty()) return
+        val mapping = _connected.value.firstOrNull { it.deviceId == deviceId }?.let(::mappingFor).orEmpty()
+        shortcuts.filter { it.keyCode !in mapping }.forEach(onShortcut)
+    }
+
+    /** Solta tudo, inclusive L2/R2; usar quando o app perde os eventos. */
+    fun reset() { mapper.releaseAll(); triggers.clear() }
 
     fun onKey(event: KeyEvent): Boolean {
         if (event.repeatCount > 0) return GamepadMapper.DEFAULT.containsKey(event.keyCode)
@@ -55,6 +82,7 @@ class Gamepads(context: Context) : InputManager.InputDeviceListener {
     override fun onInputDeviceChanged(deviceId: Int) = refresh()
     override fun onInputDeviceRemoved(deviceId: Int) {
         mapper.onDeviceRemoved(deviceId)
+        triggers.clear()
         val wasPad = _connected.value.any { it.deviceId == deviceId }
         refresh()
         if (wasPad) onDisconnected()
