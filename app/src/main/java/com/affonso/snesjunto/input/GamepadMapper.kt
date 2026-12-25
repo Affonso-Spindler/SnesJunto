@@ -8,6 +8,8 @@ class GamepadMapper(private val mapping: Map<Int, Int> = DEFAULT) {
     private val perDevice = HashMap<Int, Map<Int, Int>>()
     private val keys = HashMap<Int, HashMap<Int, Int>>() // aparelho -> tecla -> botão
     private val axes = HashMap<Int, Int>()
+    private var touch = 0
+    private var tapped = 0 // apertados desde a última leitura, mesmo que já soltos
 
     @Synchronized fun setMapping(deviceId: Int, mapping: Map<Int, Int>) { perDevice[deviceId] = mapping }
 
@@ -16,7 +18,7 @@ class GamepadMapper(private val mapping: Map<Int, Int> = DEFAULT) {
         val held = keys.getOrPut(deviceId) { HashMap() }
         if (!down) held.remove(keyCode)?.let { return true }
         val button = (perDevice[deviceId] ?: mapping)[keyCode] ?: return false
-        if (down) held[keyCode] = button
+        if (down) { held[keyCode] = button; tapped = tapped or button }
         return true
     }
 
@@ -27,10 +29,16 @@ class GamepadMapper(private val mapping: Map<Int, Int> = DEFAULT) {
 
     @Synchronized fun onDeviceRemoved(deviceId: Int) { keys.remove(deviceId); axes.remove(deviceId) }
 
-    @Synchronized fun releaseAll() { keys.clear(); axes.clear() }
+    /** Botões apertados na tela neste momento. */
+    @Synchronized fun onTouch(mask: Int) { touch = mask; tapped = tapped or mask }
+
+    @Synchronized fun releaseAll() { keys.clear(); axes.clear(); touch = 0; tapped = 0 }
+
+    /** Leitura de um quadro do jogo: inclui toques mais curtos que o intervalo entre leituras. */
+    @Synchronized fun sample(): Int = cancelOpposites(mask() or tapped).also { tapped = 0 }
 
     @Synchronized fun mask(): Int {
-        var m = 0
+        var m = touch
         keys.values.forEach { held -> held.values.forEach { m = m or it } }
         axes.values.forEach { m = m or it }
         return cancelOpposites(m)

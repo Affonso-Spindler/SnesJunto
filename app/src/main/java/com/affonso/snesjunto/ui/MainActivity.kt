@@ -34,7 +34,9 @@ class MainActivity : ComponentActivity() {
                 Surface(Modifier.fillMaxSize()) {
                     val playing = vm.screen == Screen.Playing
                     LaunchedEffect(playing) { setGameMode(playing) }
-                    when (vm.screen) {
+                    when (val screen = vm.screen) {
+                        is Screen.Invite -> InviteScreen(vm, screen)
+                        is Screen.Join -> JoinScreen(vm, screen)
                         Screen.Library -> LibraryScreen(vm)
                         Screen.Settings -> SettingsScreen(vm)
                         Screen.Playing -> GameScreen(vm)
@@ -54,7 +56,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private val inGame get() = vm.screen == Screen.Playing && !vm.menuOpen && vm.message == null
+    private val inGame get() = vm.screen == Screen.Playing && !vm.menuOpen && vm.message == null && vm.endNotice == null
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         captureKey?.let { capture ->

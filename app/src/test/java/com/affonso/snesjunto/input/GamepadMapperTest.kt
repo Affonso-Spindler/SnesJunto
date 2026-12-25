@@ -67,6 +67,30 @@ class GamepadMapperTest {
         assertFalse(r.onKey(1, KEYCODE_BUTTON_B, true))
     }
 
+    @Test fun toqueMaisCurtoQueUmQuadroNaoSePerde() {
+        m.onKey(1, KEYCODE_BUTTON_A, true); m.onKey(1, KEYCODE_BUTTON_A, false)
+        assertEquals(Buttons.B, m.sample())
+        assertEquals(0, m.sample())
+        m.onKey(1, KEYCODE_BUTTON_A, true)
+        assertEquals(Buttons.B, m.sample()); assertEquals(Buttons.B, m.sample())
+        m.onKey(1, KEYCODE_BUTTON_A, false)
+        assertEquals(0, m.sample())
+    }
+
+    @Test fun controleNaTelaSomaAoGamepad() {
+        m.onTouch(Buttons.UP); m.onKey(1, KEYCODE_BUTTON_A, true)
+        assertEquals(Buttons.UP or Buttons.B, m.sample())
+        m.onTouch(Buttons.START); m.onTouch(0)
+        assertEquals(Buttons.START or Buttons.B, m.sample())
+        assertEquals(Buttons.B, m.sample())
+    }
+
+    @Test fun soltarTudoEsqueceToquesPendentes() {
+        m.onKey(1, KEYCODE_BUTTON_A, true); m.onTouch(Buttons.UP)
+        m.releaseAll()
+        assertEquals(0, m.sample())
+    }
+
     @Test fun cadaAparelhoTemSeuMapeamento() {
         m.setMapping(2, mapOf(KEYCODE_BUTTON_A to Buttons.X))
         m.onKey(2, KEYCODE_BUTTON_A, true)

@@ -27,6 +27,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.affonso.snesjunto.core.GameRenderer
 import com.affonso.snesjunto.input.TouchLayout
+import com.affonso.snesjunto.net.NetState
 
 @Composable
 fun GameScreen(vm: AppViewModel) {
@@ -50,13 +51,13 @@ fun GameScreen(vm: AppViewModel) {
             }
         }, modifier = Modifier.fillMaxSize())
 
-        if (pads.isEmpty()) TouchControls { vm.touchMask = it }
-        else LaunchedEffect(Unit) { vm.touchMask = 0 }
+        if (pads.isEmpty()) TouchControls(vm.gamepads.mapper::onTouch)
 
         IconButton(vm::openMenu, Modifier.align(Alignment.TopCenter)) {
             Icon(Icons.Default.Menu, "Menu", tint = Color.White.copy(alpha = .5f))
         }
-        if (vm.menuOpen) GameMenu(vm)
+        if (vm.menuOpen) GameMenu(vm) else NetStatus(vm.netState)
+        vm.endNotice?.let { EndDialog(vm, it) }
     }
 }
 
@@ -102,10 +103,38 @@ private fun GameMenu(vm: AppViewModel) {
             Column(Modifier.padding(20.dp), Arrangement.spacedBy(8.dp)) {
                 Text("Pausado", style = MaterialTheme.typography.titleLarge)
                 Button(vm::closeMenu, Modifier.fillMaxWidth()) { Text("Continuar") }
-                OutlinedButton(vm::quickSave, Modifier.fillMaxWidth()) { Text("Salvar agora") }
-                OutlinedButton(vm::quickLoad, Modifier.fillMaxWidth(), enabled = canLoad) { Text("Carregar") }
-                TextButton(vm::leaveGame, Modifier.fillMaxWidth()) { Text("Sair do jogo") }
+                if (vm.netState == null) {
+                    OutlinedButton(vm::quickSave, Modifier.fillMaxWidth()) { Text("Salvar agora") }
+                    OutlinedButton(vm::quickLoad, Modifier.fillMaxWidth(), enabled = canLoad) { Text("Carregar") }
+                }
+                TextButton(vm::leaveGame, Modifier.fillMaxWidth()) { Text(if (vm.netState == null) "Sair do jogo" else "Sair da partida") }
             }
         }
     }
+}
+
+@Composable
+private fun NetStatus(state: NetState?) {
+    val text = when (state) {
+        NetState.Waiting -> "Aguardando amigo…"
+        NetState.Reconnecting -> "Conexão caiu. Reconectando…"
+        NetState.Syncing, NetState.Connecting -> "Sincronizando…"
+        is NetState.Paused -> if (state.byMe) "Pausado" else "Seu amigo pausou"
+        else -> return
+    }
+    Box(Modifier.fillMaxSize(), Alignment.Center) {
+        Surface(color = Color.Black.copy(alpha = .75f), contentColor = Color.White, shape = MaterialTheme.shapes.medium) {
+            Text(text, Modifier.padding(horizontal = 24.dp, vertical = 14.dp))
+        }
+    }
+}
+
+@Composable
+private fun EndDialog(vm: AppViewModel, end: EndNotice) {
+    AlertDialog(
+        onDismissRequest = {},
+        text = { Text(end.text) },
+        confirmButton = { TextButton(vm::leaveGame) { Text("Sair") } },
+        dismissButton = { if (end.canContinue) TextButton(vm::continueAlone) { Text("Continuar sozinho") } },
+    )
 }

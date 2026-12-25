@@ -2,32 +2,56 @@ package com.affonso.snesjunto.ui
 
 import android.app.Application
 import android.net.Uri
+import android.os.SystemClock
+import android.util.Log
+import android.widget.Toast
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.affonso.snesjunto.BuildConfig
 import com.affonso.snesjunto.core.GameSession
 import com.affonso.snesjunto.core.SaveStore
-import com.affonso.snesjunto.input.GamepadMapper
+import com.affonso.snesjunto.core.SnesCore
 import com.affonso.snesjunto.input.Gamepads
 import com.affonso.snesjunto.library.Game
 import com.affonso.snesjunto.library.GameLibrary
+import com.affonso.snesjunto.net.InviteException
+import com.affonso.snesjunto.net.NetSession
+import com.affonso.snesjunto.net.NetState
+import com.affonso.snesjunto.net.PeerLink
+import com.affonso.snesjunto.net.SignalingClient
+import com.affonso.snesjunto.net.Ticket
+import com.affonso.snesjunto.net.Versions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+
+/** Mudar quando o formato das mensagens da partida mudar. */
+private const val PROTOCOL = 1
 
 sealed interface Screen {
     data object Library : Screen
     data object Settings : Screen
     data object Playing : Screen
+    /** Host: mostra o código e espera o amigo. */
+    data class Invite(val code: String, val gameName: String) : Screen
+    /** Convidado: digita o código; [connecting] enquanto entra. */
+    data class Join(val connecting: Boolean) : Screen
 }
 
-class AppViewModel(app: Application) : AndroidViewModel(app) {
+/** Fim da partida online; o host pode seguir sozinho. */
+data class EndNotice(val text: String, val canContinue: Boolean)
+
+class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     private val library = GameLibrary(app)
     private val store = SaveStore(File(app.filesDir, "saves"))
+    private val signaling = BuildConfig.SERVER_URL.takeIf { it.isNotEmpty() }?.let(::SignalingClient)
     val gamepads = Gamepads(app)
 
     var screen by mutableStateOf<Screen>(Screen.Library); private set
@@ -36,14 +60,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var loading by mutableStateOf(true); private set
     var message by mutableStateOf<String?>(null)
     var menuOpen by mutableStateOf(false); private set
+    /** Situação da partida online, ou `null` no modo solo. */
+    var netState by mutableStateOf<NetState?>(null); private set
+    var endNotice by mutableStateOf<EndNotice?>(null); private set
     var session: GameSession? = null; private set
 
-    @Volatile var touchMask = 0
+    private var net: NetSession? = null
+    private var link: PeerLink? = null
+    private var onlineJobs: Job? = null
     private var scanJob: Job? = null
     private var visible = true
 
     init {
-        gamepads.onDisconnected = { if (screen == Screen.Playing) openMenu() }
+        gamepads.onDisconnected = { if (screen == Screen.Playing && net == null) openMenu() }
         refresh()
     }
 
@@ -58,41 +87,152 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun chooseFolder(uri: Uri) { library.setFolder(uri); refresh() }
 
-    fun playAlone(game: Game) {
-        if (loading) return
-        viewModelScope.launch {
-            loading = true
-            val loaded = library.load(game)
-            val opened = loaded?.let { (rom, id) ->
-                val s = GameSession(id, store, ::readPad)
-                withContext(Dispatchers.Default) { s.takeIf { it.open(rom) } }
-            }
-            loading = false
-            if (opened == null) { message = "Este arquivo não abriu."; return@launch }
+    private fun readPad() = gamepads.mapper.sample()
+
+    /** Abre a ROM em uma sessão nova; mostra o aviso e devolve `null` se não der. */
+    private suspend fun openGame(game: Game): Pair<GameSession, String>? {
+        val (rom, id) = library.load(game) ?: run { message = "Este arquivo não abriu."; return null }
+        val s = GameSession(store, ::readPad)
+        if (withContext(Dispatchers.Default) { s.open(id, rom) }) return s to id
+        s.close()
+        message = "Este arquivo não abriu."
+        return null
+    }
+
+    fun playAlone(game: Game) = whenIdle {
+        val (opened, _) = openGame(game) ?: return@whenIdle
+        session = opened
+        showGame()
+        if (visible) opened.resume()
+    }
+
+    fun invite(game: Game) = whenIdle {
+        val server = signaling ?: run { message = OFFLINE_BUILD; return@whenIdle }
+        val (opened, id) = openGame(game) ?: return@whenIdle
+        try {
+            val ticket = server.create()
             session = opened
-            menuOpen = false
-            screen = Screen.Playing
-            if (visible) opened.resume()
+            startOnline(server, ticket, opened, isHost = true) { it.setGame(id, game.name) }
+            screen = Screen.Invite(ticket.code, game.name)
+        } catch (e: InviteException) {
+            session = null
+            opened.close()
+            message = e.message
         }
     }
 
-    private fun readPad() = GamepadMapper.cancelOpposites(gamepads.mapper.mask() or touchMask)
+    fun openJoin() {
+        if (signaling == null) message = OFFLINE_BUILD
+        else if (games == null) message = "Primeiro escolha a pasta dos seus jogos."
+        else screen = Screen.Join(connecting = false)
+    }
 
-    fun openMenu() { menuOpen = true; session?.pause() }
+    fun join(typed: String) = whenIdle {
+        val server = signaling ?: return@whenIdle
+        val code = SignalingClient.normalize(typed) ?: run { message = "Código inválido ou expirado. Peça um novo."; return@whenIdle }
+        screen = Screen.Join(connecting = true)
+        try {
+            val ticket = server.join(code)
+            val s = GameSession(store, ::readPad).also { session = it }
+            startOnline(server, ticket, s, isHost = false) { n ->
+                n.prepareGame = { id, name, done -> viewModelScope.launch { done(prepareGuest(s, n, id, name)) } }
+            }
+        } catch (e: InviteException) {
+            session?.close(); session = null
+            screen = Screen.Join(connecting = false)
+            message = e.message
+        }
+    }
 
-    fun closeMenu() { gamepads.mapper.releaseAll(); menuOpen = false; if (visible) session?.resume() }
+    private suspend fun prepareGuest(s: GameSession, n: NetSession, id: String, name: String): Boolean {
+        val (rom, found) = library.findById(id, name)?.let { library.load(it) } ?: return false
+        if (found != id || session !== s) return false
+        val ok = withContext(Dispatchers.Default) { s.open(id, rom, keepSaves = false) }
+        if (ok) { n.fps = s.fps(); n.setGame(id, name) }
+        return ok
+    }
 
-    fun quickSave() { message = if (session?.quickSave() == true) "Jogo salvo." else "Não foi possível salvar."; closeMenu() }
-    fun quickLoad() { if (session?.quickLoad() != true) message = "Não foi possível carregar."; closeMenu() }
+    private suspend fun startOnline(server: SignalingClient, ticket: Ticket, s: GameSession, isHost: Boolean, setup: (NetSession) -> Unit) {
+        val ice = server.iceServers(ticket)
+        val l = PeerLink(app, server.open(ticket), ice, isHost)
+        val n = NetSession(l, s, isHost, Versions(PROTOCOL, SnesCore.coreVersion()), if (isHost) s.fps() else 60.0, ::readPad, SystemClock::elapsedRealtime)
+        setup(n)
+        n.onState = { state -> viewModelScope.launch { onNetState(n, s, state, isHost) } }
+        s.attach(n)
+        net = n; link = l; netState = NetState.Connecting
+        onlineJobs = viewModelScope.launch(Dispatchers.Default) { while (isActive) { s.post(n::tick); delay(50) } }
+        l.start()
+    }
 
+    private fun onNetState(n: NetSession, s: GameSession, state: NetState, isHost: Boolean) {
+        if (net !== n) return // aviso atrasado de uma partida já encerrada
+        netState = state
+        Log.i("SnesJunto", "partida: $state, atraso ${n.delay}, quadro ${s.frame}")
+        when (state) {
+            NetState.Playing, is NetState.Paused -> if (screen != Screen.Playing) {
+                showGame()
+                s.resume()
+                if (!visible) n.pause()
+            }
+            is NetState.Failed -> { val end = screen == Screen.Playing; stopOnline(); if (end) endNotice = EndNotice(state.message, isHost) else { closeSession(); message = state.message } }
+            is NetState.Ended -> { stopOnline(); if (screen == Screen.Playing) endNotice = EndNotice(state.message, isHost) else { closeSession(); message = state.message } }
+            else -> Unit
+        }
+    }
+
+    private fun stopOnline() {
+        onlineJobs?.cancel()
+        link?.close()
+        net = null; link = null; netState = null
+        menuOpen = false
+        session?.run { pause(); detach() }
+    }
+
+    fun continueAlone() { endNotice = null; gamepads.mapper.releaseAll(); if (visible) session?.resume() }
+
+    private fun showGame() { gamepads.mapper.releaseAll(); menuOpen = false; screen = Screen.Playing }
+
+    private fun whenIdle(block: suspend () -> Unit) {
+        if (loading) return
+        viewModelScope.launch { loading = true; try { block() } finally { loading = false } }
+    }
+
+    fun openMenu() {
+        if (endNotice != null) return
+        menuOpen = true
+        net?.pause() ?: session?.pause()
+        session?.flush()
+    }
+
+    fun closeMenu() {
+        gamepads.mapper.releaseAll()
+        menuOpen = false
+        if (visible) net?.resume() ?: session?.resume()
+    }
+
+    fun quickSave() { toast(if (session?.quickSave() == true) "Jogo salvo." else "Não foi possível salvar."); closeMenu() }
+    fun quickLoad() { if (session?.quickLoad() != true) toast("Não foi possível carregar."); closeMenu() }
+    private fun toast(text: String) = Toast.makeText(app, text, Toast.LENGTH_SHORT).show()
+
+    /** Sai do jogo, do convite ou da tela de código. */
     fun leaveGame() {
-        val s = session ?: return
+        val n = net; val l = link
+        net = null; link = null; netState = null
+        onlineJobs?.cancel()
+        endNotice = null
+        n?.leave()
+        // Dá tempo de o "saí" chegar ao amigo antes de derrubar a conexão.
+        if (l != null) viewModelScope.launch(Dispatchers.Default + kotlinx.coroutines.NonCancellable) { delay(400); l.close() }
+        closeSession()
+    }
+
+    private fun closeSession() {
+        val s = session
         session = null
         gamepads.mapper.releaseAll()
-        touchMask = 0
         menuOpen = false
         screen = Screen.Library
-        s.close()
+        s?.close()
     }
 
     fun openSettings() { screen = Screen.Settings }
@@ -100,10 +240,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun onVisible(isVisible: Boolean) {
         visible = isVisible
-        if (!isVisible) { gamepads.mapper.releaseAll(); session?.pause() }
-        else if (screen == Screen.Playing && !menuOpen) session?.resume()
-        else if (screen == Screen.Library) refresh()
+        if (!isVisible) {
+            gamepads.mapper.releaseAll()
+            if (screen == Screen.Playing) { net?.pause() ?: session?.pause(); session?.flush() }
+        } else if (screen == Screen.Playing) {
+            if (!menuOpen && endNotice == null) net?.resume() ?: session?.resume()
+        } else if (screen == Screen.Library && session == null) refresh()
     }
 
-    override fun onCleared() { session?.close(); gamepads.close() }
+    override fun onCleared() { link?.close(); session?.close(); gamepads.close() }
+
+    private companion object { const val OFFLINE_BUILD = "Esta versão do app ainda não tem o modo online." }
 }

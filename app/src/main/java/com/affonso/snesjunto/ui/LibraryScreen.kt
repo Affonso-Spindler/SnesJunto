@@ -40,6 +40,9 @@ fun LibraryScreen(vm: AppViewModel) {
                 games == null -> if (!vm.loading) Empty("Escolha a pasta onde estão os seus jogos de SNES.", "Escolher pasta", pick)
                 games.isEmpty() -> Empty("Nenhum jogo nesta pasta. O app abre arquivos .sfc, .smc e .zip.", "Escolher outra pasta", pick)
                 else -> LazyColumn(Modifier.fillMaxSize()) {
+                    item(key = "entrar") {
+                        FilledTonalButton(vm::openJoin, Modifier.fillMaxWidth().padding(16.dp)) { Text("Entrar com código") }
+                    }
                     items(games, key = { it.uri.toString() }) { game ->
                         ListItem(
                             headlineContent = { Text(game.name) },
@@ -57,6 +60,7 @@ fun LibraryScreen(vm: AppViewModel) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 32.dp), Arrangement.spacedBy(12.dp)) {
                 Text(game.name, style = MaterialTheme.typography.titleLarge)
                 Button({ chosen = null; vm.playAlone(game) }, Modifier.fillMaxWidth()) { Text("Jogar sozinho") }
+                OutlinedButton({ chosen = null; vm.invite(game) }, Modifier.fillMaxWidth()) { Text("Chamar amigo") }
             }
         }
     }
