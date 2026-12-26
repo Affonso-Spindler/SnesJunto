@@ -34,7 +34,9 @@ class NetSession(
     @Volatile var delay = 0; private set
     private var gameId: String? = null
     private var gameName = ""
-    private val lockstep = Lockstep(isHost, DelayPolicy.MIN)
+    // Por ora, 2 jogadores: host no controle 0, convidado no 1; cada um tem só o outro como par.
+    private val peer = if (isHost) 1 else 0
+    private val lockstep = Lockstep(if (isHost) 0 else 1, isHost, DelayPolicy.MIN)
     private var epoch = 0
     private var playing = false        // estado sincronizado; a partida pode andar
     private var everConnected = false
@@ -117,12 +119,13 @@ class NetSession(
         if (finished || !playing) return null
         val now = clock()
         if (submitted < frame) {
-            link.sendFast(lockstep.submitLocal(frame, readPad()))
+            lockstep.submitLocal(frame, readPad())
+            link.sendFast(lockstep.packetFor(peer))
             submitted = frame; lastSend = now
         }
         val inputs = lockstep.inputsFor(frame)
         if (inputs == null) {
-            if (now - lastSend >= RESEND_MS) { link.sendFast(lockstep.resend()); lastSend = now }
+            if (now - lastSend >= RESEND_MS) { link.sendFast(lockstep.packetFor(peer)); lastSend = now }
             if (iPaused || peerPaused) return null
             if (waitingSince == NEVER) waitingSince = now
             if (now - waitingSince > WAITING_MS) change(NetState.Waiting)
@@ -164,7 +167,7 @@ class NetSession(
 
     private fun receive(data: ByteArray) {
         if (finished) return
-        if (data.isNotEmpty() && data[0] == Lockstep.TYPE) { if (playing || !isHost) lockstep.onPacket(data); return }
+        if (data.isNotEmpty() && data[0] == Lockstep.TYPE) { if (playing || !isHost) lockstep.onPacket(peer, data); return }
         when (val m = Packets.decode(data) ?: return) {
             is Msg.Hello -> hello(m)
             is Msg.Reject -> finish(NetState.Failed(rejection(m.reason, mine = false)))
@@ -229,7 +232,7 @@ class NetSession(
         chunks.forEachIndexed { i, c -> send(Msg.StateChunk(epoch, i, c.toByteArray())) }
         // O host também carrega: os dois partem exatamente dos mesmos bytes.
         core.load(state)
-        lockstep.resetTo(core.frame, delay, epoch)
+        lockstep.resetTo(core.frame, delay, epoch, PLAYERS)
     }
 
     private fun begin(m: Msg.StateBegin) {
@@ -248,7 +251,7 @@ class NetSession(
         val state = inflate(packed, head.size)
         if (state == null || !core.load(state)) return reject(0)
         epoch = head.epoch; delay = head.delay; core.frame = head.frame
-        lockstep.resetTo(head.frame, head.delay, head.epoch)
+        lockstep.resetTo(head.frame, head.delay, head.epoch, PLAYERS)
         send(Msg.Ready(epoch))
     }
 
@@ -332,6 +335,7 @@ class NetSession(
 
     private companion object {
         const val NEVER = Long.MIN_VALUE
+        val PLAYERS = setOf(0, 1)
         const val RECONNECT_MS = 60_000L
         const val RESEND_MS = 8L
         const val WAITING_MS = 500L
