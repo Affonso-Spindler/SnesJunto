@@ -1,5 +1,6 @@
 package com.affonso.snesjunto.ui
 
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.os.Bundle
 import android.view.KeyEvent
@@ -19,6 +20,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.affonso.snesjunto.net.InviteLink
 
 class MainActivity : ComponentActivity() {
     private val vm: AppViewModel by viewModels()
@@ -29,6 +31,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // Ao voltar pelos apps recentes, o Android entrega o link antigo de novo.
+        if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) openInvite(intent)
         setContent {
             MaterialTheme(darkColorScheme(primary = Color(0xFFB9AEFF), secondary = Color(0xFFCAC3DC))) {
                 Surface(Modifier.fillMaxSize()) {
@@ -46,6 +50,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); openInvite(intent) }
+
+    private fun openInvite(intent: Intent) {
+        if (intent.action == Intent.ACTION_VIEW) InviteLink.code(intent.dataString)?.let(vm::openInvite) ?: run { vm.message = "Este convite não é válido. Peça um novo." }
     }
 
     private fun setGameMode(on: Boolean) {

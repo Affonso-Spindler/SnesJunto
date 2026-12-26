@@ -11,7 +11,7 @@ Emulador de Super Nintendo para Android, feito para jogar com um amigo pela inte
 - Lê os jogos de uma pasta do celular (`.sfc`, `.smc` ou `.zip`).
 - Reconhece controles Bluetooth e permite trocar os botões. Sem controle, mostra os botões na tela.
 - Salva e carrega o jogo na hora, sozinho ou na partida online.
-- Chama um amigo com um código de 6 caracteres.
+- Chama um amigo com um link, ou com um código de 6 caracteres.
 - Troca emojis durante a partida online.
 
 ## Instalar
@@ -34,8 +34,8 @@ Se o celular bloquear a instalação:
 
 Os dois precisam do SnesJunto, de preferência na mesma versão, e **do mesmo arquivo do jogo**.
 
-1. **Quem convida:** toque no jogo, depois em **Chamar amigo**, e mande o código. Volte para o SnesJunto e deixe-o aberto na tela.
-2. **Quem entra:** toque em **Entrar com código** e digite o código.
+1. **Quem convida:** toque no jogo, depois em **Chamar amigo**, e em **Mandar convite**. Volte para o SnesJunto e deixe-o aberto na tela.
+2. **Quem entra:** toque no link do convite. O app abre, procura o jogo e entra sozinho. Se o link não abrir o app, toque em **Entrar com código** e digite o código.
 
 A partida começa sozinha quando os dois se conectam. Quem convidou é o controle 1.
 

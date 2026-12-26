@@ -37,7 +37,7 @@ fun LibraryScreen(vm: AppViewModel) {
             if (vm.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
             val games = vm.games
             when {
-                games == null -> if (!vm.loading) Empty("Escolha a pasta onde estão os seus jogos de SNES.", "Escolher pasta", pick)
+                games == null -> if (!vm.loading) Empty(if (vm.pendingInvite == null) "Escolha a pasta onde estão os seus jogos de SNES." else "Para entrar na partida, escolha a pasta onde estão os seus jogos de SNES.", "Escolher pasta", pick)
                 games.isEmpty() -> Empty("Nenhum jogo nesta pasta. O app abre arquivos .sfc, .smc e .zip.", "Escolher outra pasta", pick)
                 else -> LazyColumn(Modifier.fillMaxSize()) {
                     item(key = "entrar") {

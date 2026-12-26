@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { linkPage } from "./link.ts";
 import { IDLE_MS, isExpired, join, newCode, newRoom, normalizeCode, relayable, roleOf, type Role, type Room } from "./room.ts";
 
 interface Env {
@@ -99,7 +100,10 @@ async function iceServers(env: Env): Promise<unknown> {
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    const parts = new URL(request.url).pathname.split("/").filter(Boolean);
+    const { pathname } = new URL(request.url);
+    const page = request.method === "GET" || request.method === "HEAD" ? linkPage(pathname) : null;
+    if (page) return page;
+    const parts = pathname.split("/").filter(Boolean);
     if (parts[0] !== "rooms") return status(404);
     const route = `${request.method} ${parts.length > 1 ? parts[2] ?? "" : "create"}`;
 

@@ -77,6 +77,10 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     var isHost by mutableStateOf(false); private set
     var endNotice by mutableStateOf<EndNotice?>(null); private set
     var session: GameSession? = null; private set
+    /** Código de um link tocado, à espera de o app poder entrar na partida. */
+    var pendingInvite by mutableStateOf<String?>(null); private set
+    /** Código da partida ou do convite atual. */
+    private var onlineCode: String? = null
 
     private var net: NetSession? = null
     private var link: PeerLink? = null
@@ -101,6 +105,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
             loading = true
             games = if (library.hasFolder()) library.scan() else null
             loading = false
+            enterPending()
         }
     }
 
@@ -134,7 +139,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
             startOnline(server, ticket, opened, isHost = true) { it.setGame(id, game.name) }
             screen = Screen.Invite(ticket.code, game.name)
         } catch (e: InviteException) {
-            session = null
+            session = null; onlineCode = null
             opened.close()
             message = e.message
         }
@@ -146,10 +151,33 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         else screen = Screen.Join(connecting = false)
     }
 
+    /** Chamado ao tocar no link do convite. */
+    fun openInvite(code: String) {
+        if (code == onlineCode) return // o próprio convite, ou a partida em que já estou
+        if (signaling == null) { message = OFFLINE_BUILD; return }
+        message = null
+        pendingInvite = code
+        val finished = endNotice?.canContinue == false
+        when {
+            screen == Screen.Playing && !finished -> toast("Convite recebido. Saia deste jogo para entrar.")
+            session != null || screen is Screen.Join -> leaveGame()
+            else -> { screen = Screen.Library; enterPending() }
+        }
+    }
+
+    /** Entra no convite pendente assim que o app estiver livre e com os jogos à mão. */
+    private fun enterPending() {
+        val code = pendingInvite ?: return
+        if (loading || session != null || games == null || screen != Screen.Library) return
+        pendingInvite = null
+        join(code)
+    }
+
     fun join(typed: String) = whenIdle {
         val server = signaling ?: return@whenIdle
         val code = SignalingClient.normalize(typed) ?: run { message = "Código inválido ou expirado. Peça um novo."; return@whenIdle }
         screen = Screen.Join(connecting = true)
+        onlineCode = code // tocar no link de novo não entra duas vezes
         try {
             val ticket = server.join(code)
             if (screen !is Screen.Join) return@whenIdle // cancelou enquanto conectava
@@ -158,7 +186,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                 n.prepareGame = { id, name, done -> viewModelScope.launch { done(prepareGuest(s, n, id, name)) } }
             }
         } catch (e: InviteException) {
-            session?.close(); session = null
+            session?.close(); session = null; onlineCode = null
             if (screen is Screen.Join) { screen = Screen.Join(connecting = false); message = e.message }
         }
     }
@@ -172,6 +200,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun startOnline(server: SignalingClient, ticket: Ticket, s: GameSession, isHost: Boolean, setup: (NetSession) -> Unit) {
+        onlineCode = ticket.code
         val ice = server.iceServers(ticket)
         if (session !== s) return // cancelou enquanto conectava
         val l = PeerLink(app, server.open(ticket), ice, isHost)
@@ -204,7 +233,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     private fun stopOnline() {
         onlineJobs?.cancel()
         link?.close()
-        net = null; link = null; netState = null
+        net = null; link = null; netState = null; onlineCode = null
         menuOpen = false; confirmLoad = false
         holds.clear()
         session?.run { pause(); detach() }
@@ -216,7 +245,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
 
     private fun whenIdle(block: suspend () -> Unit) {
         if (loading) return
-        viewModelScope.launch { loading = true; try { block() } finally { loading = false } }
+        viewModelScope.launch { loading = true; try { block() } finally { loading = false }; enterPending() }
     }
 
     /** Se os botões do controle vão para o jogo, e não para um menu ou aviso. */
@@ -302,7 +331,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     fun leaveGame() {
         holds.clear()
         val n = net; val l = link
-        net = null; link = null; netState = null
+        net = null; link = null; netState = null; onlineCode = null
         onlineJobs?.cancel()
         endNotice = null
         n?.leave()
@@ -319,11 +348,12 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         confirmLoad = false
         screen = Screen.Library
         s?.close()
+        enterPending()
     }
 
     fun openSettings() { screen = Screen.Settings }
     fun openLicenses() { screen = Screen.Licenses }
-    fun closeSettings() { screen = Screen.Library }
+    fun closeSettings() { screen = Screen.Library; enterPending() }
 
     fun onVisible(isVisible: Boolean) {
         visible = isVisible

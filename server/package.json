@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test test/room.test.ts",
+    "test": "node --test test/room.test.ts test/link.test.ts",
     "test:integration": "node --test test/integration.test.ts",
     "dev": "wrangler dev --port 8787"
   },

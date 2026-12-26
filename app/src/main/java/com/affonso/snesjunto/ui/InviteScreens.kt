@@ -19,6 +19,8 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.affonso.snesjunto.BuildConfig
+import com.affonso.snesjunto.net.InviteLink
 import com.affonso.snesjunto.net.NetState
 
 @Composable
@@ -34,17 +36,18 @@ fun InviteScreen(vm: AppViewModel, invite: Screen.Invite) {
     val code = invite.code.chunked(3).joinToString(" ")
     Page {
         Text(invite.gameName, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
-        Text("Mande este código para o seu amigo:")
+        Text("Mande o convite para o seu amigo. O código é:")
         Text(code, style = MaterialTheme.typography.displayMedium, fontFamily = FontFamily.Monospace)
         Button({
-            val text = "Bora jogar ${invite.gameName}? Abra o SnesJunto, toque em \"Entrar com código\" e digite: $code"
+            val link = InviteLink.url(BuildConfig.SERVER_URL, invite.code)
+            val text = "Bora jogar ${invite.gameName}? Toque para entrar: $link\n\nSe não abrir, toque em \"Entrar com código\" no SnesJunto e digite: $code"
             context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), null))
-        }) { Text("Compartilhar") }
+        }) { Text("Mandar convite") }
         Row(Modifier, Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
             CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
             Text(if (vm.netState == NetState.Syncing) "Seu amigo entrou. Preparando…" else "Aguardando amigo…")
         }
-        Text("Depois de mandar o código, volte para esta tela.", textAlign = TextAlign.Center)
+        Text("Depois de mandar, volte para esta tela.", textAlign = TextAlign.Center)
         TextButton(vm::leaveGame) { Text("Cancelar") }
     }
 }

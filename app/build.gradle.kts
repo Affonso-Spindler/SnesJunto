@@ -6,6 +6,9 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// Endereço do servidor de convites; vazio desativa o online.
+val serverUrl = providers.gradleProperty("snesjunto.serverUrl").getOrElse("")
+
 // Chave de assinatura fora do repositório. Sem ela, o release sai sem assinatura.
 val signing = Properties().apply {
     file("${System.getProperty("user.home")}/.snesjunto/keystore.properties").takeIf { it.exists() }?.inputStream()?.use(::load)
@@ -20,10 +23,11 @@ android {
         applicationId = "com.affonso.snesjunto"
         minSdk = 29
         targetSdk = 34
-        versionCode = 6
-        versionName = "1.3.1"
-        // Endereço do servidor de convites; vazio desativa o online.
-        buildConfigField("String", "SERVER_URL", "\"${providers.gradleProperty("snesjunto.serverUrl").getOrElse("")}\"")
+        versionCode = 7
+        versionName = "1.4"
+        buildConfigField("String", "SERVER_URL", "\"$serverUrl\"")
+        // Os links de convite deste endereço abrem o app.
+        manifestPlaceholders["inviteHost"] = serverUrl.takeIf { it.isNotEmpty() }?.let { uri(it).host } ?: "localhost"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Release sempre: o núcleo sem otimização não atinge a velocidade do console.
         externalNativeBuild { cmake { arguments += listOf("-DCMAKE_BUILD_TYPE=Release", "-DANDROID_STL=c++_shared") } }
