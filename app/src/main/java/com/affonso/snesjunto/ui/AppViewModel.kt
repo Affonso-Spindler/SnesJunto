@@ -27,6 +27,7 @@ import com.affonso.snesjunto.net.NetEvent
 import com.affonso.snesjunto.net.NetSession
 import com.affonso.snesjunto.net.NetState
 import com.affonso.snesjunto.net.PeerHub
+import com.affonso.snesjunto.net.SavedTickets
 import com.affonso.snesjunto.net.SignalingClient
 import com.affonso.snesjunto.net.Ticket
 import com.affonso.snesjunto.net.Versions
@@ -39,7 +40,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /** Mudar quando o formato das mensagens da partida mudar. */
-private const val PROTOCOL = 1
+private const val PROTOCOL = 2
 
 sealed interface Screen {
     data object Library : Screen
@@ -58,7 +59,9 @@ data class EndNotice(val text: String, val canContinue: Boolean)
 class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     private val library = GameLibrary(app)
     private val store = SaveStore(File(app.filesDir, "saves"))
-    private val signaling = BuildConfig.SERVER_URL.takeIf { it.isNotEmpty() }?.let(::SignalingClient)
+    /** Ticket do convidado, para voltar à mesma vaga ao entrar de novo com o mesmo código. */
+    private val saved = SavedTickets.of(app)
+    private val signaling = BuildConfig.SERVER_URL.takeIf { it.isNotEmpty() }?.let { SignalingClient(it, saved) }
     val gamepads = Gamepads(app)
 
     var screen by mutableStateOf<Screen>(Screen.Library); private set
@@ -80,6 +83,8 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     var isHost by mutableStateOf(false); private set
     /** Capacidade da sala online (2 ou 4); 0 no modo solo. */
     var onlinePlayers by mutableStateOf(0); private set
+    /** Meu controle na partida online, como índice: 0 = host (controle 1); convidado, a vaga (controle vaga + 1). */
+    var myPlayer by mutableStateOf(0); private set
     var endNotice by mutableStateOf<EndNotice?>(null); private set
     var session: GameSession? = null; private set
     /** Código de um link tocado, à espera de o app poder entrar na partida. */
@@ -119,10 +124,10 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     private fun readPad() = gamepads.mapper.sample()
 
     /** Abre a ROM em uma sessão nova; mostra o aviso e devolve `null` se não der. */
-    private suspend fun openGame(game: Game): Pair<GameSession, String>? {
+    private suspend fun openGame(game: Game, multitap: Boolean = false): Pair<GameSession, String>? {
         val (rom, id) = library.load(game) ?: run { message = "Este arquivo não abriu."; return null }
         val s = GameSession(store, ::readPad)
-        if (withContext(Dispatchers.Default) { s.open(id, rom) }) return s to id
+        if (withContext(Dispatchers.Default) { s.open(id, rom, multitap = multitap) }) return s to id
         s.close()
         message = "Este arquivo não abriu."
         return null
@@ -135,11 +140,13 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         if (visible) opened.resume()
     }
 
-    fun invite(game: Game) = whenIdle {
+    /** [players]: 2 (sem multitap, como sempre) ou 4 (multitap na porta 2, ligado antes do primeiro quadro). */
+    fun invite(game: Game, players: Int = 2) = whenIdle {
+        require(players == 2 || players == 4)
         val server = signaling ?: run { message = OFFLINE_BUILD; return@whenIdle }
-        val (opened, id) = openGame(game) ?: return@whenIdle
+        val (opened, id) = openGame(game, multitap = players == 4) ?: return@whenIdle
         try {
-            val ticket = server.create(players = 2)
+            val ticket = server.create(players)
             session = opened
             startOnline(server, ticket, opened, isHost = true) { it.setGame(id, game.name) }
             screen = Screen.Invite(ticket.code, game.name)
@@ -184,11 +191,11 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         screen = Screen.Join(connecting = true)
         onlineCode = code // tocar no link de novo não entra duas vezes
         try {
-            val ticket = server.join(code)
+            val ticket = server.join(code) // manda o token guardado deste código e guarda o ticket recebido
             if (screen !is Screen.Join) return@whenIdle // cancelou enquanto conectava
             val s = GameSession(store, ::readPad).also { session = it }
             startOnline(server, ticket, s, isHost = false) { n ->
-                n.prepareGame = { id, name, done -> viewModelScope.launch { done(prepareGuest(s, n, id, name)) } }
+                n.prepareGame = { id, name, done -> viewModelScope.launch { done(prepareGuest(s, n, id, name, ticket.players == 4)) } }
             }
         } catch (e: InviteException) {
             session?.close(); session = null; onlineCode = null
@@ -196,10 +203,11 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private suspend fun prepareGuest(s: GameSession, n: NetSession, id: String, name: String): Boolean {
+    /** O multitap segue a capacidade da sala, igual ao host, e é ligado antes do primeiro quadro. */
+    private suspend fun prepareGuest(s: GameSession, n: NetSession, id: String, name: String, multitap: Boolean): Boolean {
         val (rom, found) = library.findById(id, name)?.let { library.load(it) } ?: return false
         if (found != id || session !== s) return false
-        val ok = withContext(Dispatchers.Default) { s.open(id, rom, keepSaves = false) }
+        val ok = withContext(Dispatchers.Default) { s.open(id, rom, keepSaves = false, multitap = multitap) }
         if (ok) { n.fps = s.fps(); n.setGame(id, name) }
         return ok
     }
@@ -218,13 +226,19 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         n.onState = { state -> viewModelScope.launch { onNetState(n, s, state, isHost) } }
         n.onEvent = { e -> if (e is NetEvent.Emoji) viewModelScope.launch { if (net === n) showEmoji(e.text, e.mine) } }
         s.attach(n)
-        net = n; hub = h; netState = n.state; this.isHost = isHost; onlinePlayers = ticket.players
-        onlineJobs = viewModelScope.launch(Dispatchers.Default) { while (isActive) { s.post(n::tick); delay(50) } }
+        net = n; hub = h; netState = n.state; this.isHost = isHost; onlinePlayers = ticket.players; myPlayer = ticket.slot
+        onlineJobs = viewModelScope.launch(Dispatchers.Default) {
+            // Convidado: o ticket guardado continua em uso enquanto a partida dura.
+            if (!isHost) launch { while (isActive) { saved.touch(ticket.code); delay(TOUCH_EVERY_MS) } }
+            while (isActive) { s.post(n::tick); delay(50) }
+        }
         h.start()
     }
 
     private fun onNetState(n: NetSession, s: GameSession, state: NetState, isHost: Boolean) {
         if (net !== n) return // aviso atrasado de uma partida já encerrada
+        // Fim normal: entrar de novo é como convidado novo. Fim por queda da conexão guarda o ticket para a volta.
+        if (!isHost && state is NetState.Ended && netState !is NetState.Reconnecting) saved.forget()
         netState = state
         Log.i("SnesJunto", "partida: $state, atraso ${n.delay}, quadro ${s.frame}")
         when (state) {
@@ -239,10 +253,11 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** O host segue sozinho com o multitap como estava; ele só volta ao normal quando o jogo for aberto de novo. */
     private fun stopOnline() {
         onlineJobs?.cancel()
         hub?.close()
-        net = null; hub = null; netState = null; onlineCode = null; onlinePlayers = 0
+        net = null; hub = null; netState = null; onlineCode = null; onlinePlayers = 0; myPlayer = 0
         menuOpen = false; confirmLoad = false
         holds.clear()
         session?.run { pause(); detach() }
@@ -343,7 +358,8 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     fun leaveGame() {
         holds.clear()
         val n = net; val h = hub
-        net = null; hub = null; netState = null; onlineCode = null; onlinePlayers = 0
+        if (n != null && !isHost) saved.forget() // saída voluntária do convidado
+        net = null; hub = null; netState = null; onlineCode = null; onlinePlayers = 0; myPlayer = 0
         onlineJobs?.cancel()
         endNotice = null
         n?.leave()
@@ -382,5 +398,6 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     private companion object {
         const val OFFLINE_BUILD = "Esta versão do app ainda não tem o modo online."
         const val EMOJI_ON_SCREEN_MS = 2500L
+        const val TOUCH_EVERY_MS = 60_000L
     }
 }
