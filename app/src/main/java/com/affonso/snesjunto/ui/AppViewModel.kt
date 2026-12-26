@@ -23,8 +23,7 @@ import com.affonso.snesjunto.net.Emojis
 import com.affonso.snesjunto.net.GuestHub
 import com.affonso.snesjunto.net.Hub
 import com.affonso.snesjunto.net.InviteException
-import com.affonso.snesjunto.net.Link
-import com.affonso.snesjunto.net.LinkState
+import com.affonso.snesjunto.net.NetEvent
 import com.affonso.snesjunto.net.NetSession
 import com.affonso.snesjunto.net.NetState
 import com.affonso.snesjunto.net.PeerHub
@@ -79,6 +78,8 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     var netState by mutableStateOf<NetState?>(null); private set
     /** Quem convidou manda nos saves da partida online. */
     var isHost by mutableStateOf(false); private set
+    /** Capacidade da sala online (2 ou 4); 0 no modo solo. */
+    var onlinePlayers by mutableStateOf(0); private set
     var endNotice by mutableStateOf<EndNotice?>(null); private set
     var session: GameSession? = null; private set
     /** Código de um link tocado, à espera de o app poder entrar na partida. */
@@ -209,13 +210,15 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         if (session !== s) return // cancelou enquanto conectava
         val signals = server.open(ticket)
         val h: Hub = if (isHost) PeerHub(app, signals, ice) else GuestHub(app, signals, ice)
-        // Por enquanto, um só par: o convidado 1 para o host, o host para o convidado.
-        val n = NetSession(h.only(if (isHost) 1 else 0), s, isHost, Versions(PROTOCOL, SnesCore.coreVersion()), if (isHost) s.fps() else 60.0, ::readPad, SystemClock::elapsedRealtime)
+        val n = NetSession(
+            h, s, ticket.slot, ticket.players, Versions(PROTOCOL, SnesCore.coreVersion()), if (isHost) s.fps() else 60.0,
+            ::readPad, SystemClock::elapsedRealtime, release = signals::release,
+        )
         setup(n)
         n.onState = { state -> viewModelScope.launch { onNetState(n, s, state, isHost) } }
-        n.onEmoji = { emoji, mine -> viewModelScope.launch { if (net === n) showEmoji(emoji, mine) } }
+        n.onEvent = { e -> if (e is NetEvent.Emoji) viewModelScope.launch { if (net === n) showEmoji(e.text, e.mine) } }
         s.attach(n)
-        net = n; hub = h; netState = NetState.Connecting; this.isHost = isHost
+        net = n; hub = h; netState = n.state; this.isHost = isHost; onlinePlayers = ticket.players
         onlineJobs = viewModelScope.launch(Dispatchers.Default) { while (isActive) { s.post(n::tick); delay(50) } }
         h.start()
     }
@@ -239,11 +242,14 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     private fun stopOnline() {
         onlineJobs?.cancel()
         hub?.close()
-        net = null; hub = null; netState = null; onlineCode = null
+        net = null; hub = null; netState = null; onlineCode = null; onlinePlayers = 0
         menuOpen = false; confirmLoad = false
         holds.clear()
         session?.run { pause(); detach() }
     }
+
+    /** Host, sala de "até 4": começa a partida com quem já entrou. */
+    fun startMatch() { net?.start() }
 
     fun continueAlone() { endNotice = null; gamepads.mapper.releaseAll(); if (visible) session?.resume() }
 
@@ -337,7 +343,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     fun leaveGame() {
         holds.clear()
         val n = net; val h = hub
-        net = null; hub = null; netState = null; onlineCode = null
+        net = null; hub = null; netState = null; onlineCode = null; onlinePlayers = 0
         onlineJobs?.cancel()
         endNotice = null
         n?.leave()
@@ -376,18 +382,5 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     private companion object {
         const val OFFLINE_BUILD = "Esta versão do app ainda não tem o modo online."
         const val EMOJI_ON_SCREEN_MS = 2500L
-    }
-}
-
-/** Um par do [Hub] visto como [Link], enquanto a partida só fala com um par (2 jogadores). */
-private fun Hub.only(slot: Int): Link {
-    val hub = this
-    return object : Link {
-        override var onMessage: (ByteArray) -> Unit = {}
-            set(value) { field = value; hub.onMessage = { s, b -> if (s == slot) value(b) } }
-        override var onState: (LinkState) -> Unit = {}
-            set(value) { field = value; hub.onState = { s, state -> if (s == slot) value(state) } }
-        override fun sendFast(b: ByteArray) = hub.sendFast(slot, b)
-        override fun sendReliable(b: ByteArray) = hub.sendReliable(slot, b)
     }
 }

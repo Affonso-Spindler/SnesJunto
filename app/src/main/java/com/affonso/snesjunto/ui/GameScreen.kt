@@ -153,8 +153,8 @@ private fun ConfirmLoad(vm: AppViewModel) {
 @Composable
 private fun NetStatus(state: NetState?) {
     val text = when (state) {
-        NetState.Waiting -> "Aguardando amigo…"
-        NetState.Reconnecting -> "Conexão caiu. Reconectando…"
+        is NetState.Waiting -> "Aguardando amigo…"
+        is NetState.Reconnecting -> "Conexão caiu. Reconectando…"
         NetState.Syncing, NetState.Connecting -> "Sincronizando…"
         is NetState.Paused -> if (state.byMe) "Pausado" else "Seu amigo pausou"
         else -> return
