@@ -22,5 +22,5 @@ class LongPress(
 
     fun clear() { waiting.values.forEach { it.cancel() }; waiting.clear() }
 
-    private companion object { const val HOLD_MS = 700L }
+    private companion object { const val HOLD_MS = 1500L }
 }

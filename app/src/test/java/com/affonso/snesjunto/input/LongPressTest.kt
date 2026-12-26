@@ -14,14 +14,14 @@ class LongPressTest {
 
     @Test fun soltarAntesDoPrazoEhCurto() = runTest {
         val p = novo()
-        p.press(Shortcut.SAVE); advanceTimeBy(600); assertEquals(emptyList<String>(), feitos)
+        p.press(Shortcut.SAVE); advanceTimeBy(1400); assertEquals(emptyList<String>(), feitos)
         p.release(Shortcut.SAVE); advanceTimeBy(5000)
         assertEquals(listOf("curto SAVE"), feitos)
     }
 
     @Test fun segurarDisparaSozinhoESoltarNaoFazMaisNada() = runTest {
         val p = novo()
-        p.press(Shortcut.LOAD); advanceTimeBy(701)
+        p.press(Shortcut.LOAD); advanceTimeBy(1501)
         assertEquals(listOf("longo LOAD"), feitos)
         p.release(Shortcut.LOAD); advanceTimeBy(5000)
         assertEquals(listOf("longo LOAD"), feitos)
@@ -29,7 +29,7 @@ class LongPressTest {
 
     @Test fun osDoisBotoesSaoIndependentes() = runTest {
         val p = novo()
-        p.press(Shortcut.SAVE); advanceTimeBy(300); p.press(Shortcut.LOAD); p.release(Shortcut.LOAD); advanceTimeBy(500)
+        p.press(Shortcut.SAVE); advanceTimeBy(300); p.press(Shortcut.LOAD); p.release(Shortcut.LOAD); advanceTimeBy(1300)
         assertEquals(listOf("curto LOAD", "longo SAVE"), feitos)
     }
 
