@@ -24,6 +24,7 @@ import com.affonso.snesjunto.net.InviteException
 import com.affonso.snesjunto.net.NetSession
 import com.affonso.snesjunto.net.NetState
 import com.affonso.snesjunto.net.PeerLink
+import com.affonso.snesjunto.net.Signal
 import com.affonso.snesjunto.net.SignalingClient
 import com.affonso.snesjunto.net.Ticket
 import com.affonso.snesjunto.net.Versions
@@ -134,7 +135,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         val server = signaling ?: run { message = OFFLINE_BUILD; return@whenIdle }
         val (opened, id) = openGame(game) ?: return@whenIdle
         try {
-            val ticket = server.create()
+            val ticket = server.create(players = 2)
             session = opened
             startOnline(server, ticket, opened, isHost = true) { it.setGame(id, game.name) }
             screen = Screen.Invite(ticket.code, game.name)
@@ -203,7 +204,10 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         onlineCode = ticket.code
         val ice = server.iceServers(ticket)
         if (session !== s) return // cancelou enquanto conectava
-        val l = PeerLink(app, server.open(ticket), ice, isHost)
+        // Por enquanto, um só par: o convidado 1 para o host, o host para o convidado. Fechar o par fecha o canal.
+        val hub = server.open(ticket)
+        val peer = hub.peer(if (isHost) 1 else 0)
+        val l = PeerLink(app, object : Signal by peer { override fun close() { peer.close(); hub.close() } }, ice, isHost)
         val n = NetSession(l, s, isHost, Versions(PROTOCOL, SnesCore.coreVersion()), if (isHost) s.fps() else 60.0, ::readPad, SystemClock::elapsedRealtime)
         setup(n)
         n.onState = { state -> viewModelScope.launch { onNetState(n, s, state, isHost) } }
