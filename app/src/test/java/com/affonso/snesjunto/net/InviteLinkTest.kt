@@ -16,6 +16,19 @@ class InviteLinkTest {
             assertEquals(link, "K7M4QX", InviteLink.code(link))
     }
 
+    @Test fun `a mensagem termina no link e nao mostra a regiao do arquivo`() {
+        assertEquals(
+            "🎮 *Bora jogar Super Bomberman 5?*\nToque para entrar no SnesJunto\n\nCódigo: RDP TVE\nhttps://a.b/j/RDPTVE",
+            InviteLink.message("https://a.b", "RDPTVE", "Super Bomberman 5 (J)"),
+        )
+    }
+
+    @Test fun `limpa so as marcas do fim do nome`() {
+        assertEquals("Super Soccer", InviteLink.title("Super Soccer (USA) (Arcade) [!]"))
+        assertEquals("Jogo (Teste) 2", InviteLink.title("Jogo (Teste) 2"))
+        assertEquals("(Hack)", InviteLink.title("(Hack)"))
+    }
+
     @Test fun `recusa o que nao e convite`() {
         for (link in listOf(null, "", "https://a.b/", "https://a.b/j/", "https://a.b/j/K7M4Q0", "https://a.b/rooms/K7M4QX", "https://a.b/j/../../K7M4QXX"))
             assertNull(link, InviteLink.code(link))

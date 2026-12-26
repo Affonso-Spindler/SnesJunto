@@ -39,8 +39,7 @@ fun InviteScreen(vm: AppViewModel, invite: Screen.Invite) {
         Text("Mande o convite para o seu amigo. O código é:")
         Text(code, style = MaterialTheme.typography.displayMedium, fontFamily = FontFamily.Monospace)
         Button({
-            val link = InviteLink.url(BuildConfig.SERVER_URL, invite.code)
-            val text = "Bora jogar ${invite.gameName}? Toque para entrar: $link\n\nSe não abrir, toque em \"Entrar com código\" no SnesJunto e digite: $code"
+            val text = InviteLink.message(BuildConfig.SERVER_URL, invite.code, invite.gameName)
             context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), null))
         }) { Text("Mandar convite") }
         Row(Modifier, Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {

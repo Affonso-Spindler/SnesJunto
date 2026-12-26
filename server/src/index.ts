@@ -100,8 +100,8 @@ async function iceServers(env: Env): Promise<unknown> {
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    const { pathname } = new URL(request.url);
-    const page = request.method === "GET" || request.method === "HEAD" ? linkPage(pathname) : null;
+    const { pathname, origin } = new URL(request.url);
+    const page = request.method === "GET" || request.method === "HEAD" ? linkPage(pathname, origin) : null;
     if (page) return page;
     const parts = pathname.split("/").filter(Boolean);
     if (parts[0] !== "rooms") return status(404);

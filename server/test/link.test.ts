@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { linkPage } from "../src/link.ts";
 
@@ -10,6 +11,15 @@ test("a página do convite abre o app, mostra o código e oferece o download", a
   assert.match(html, /intent:\/\/entrar\/K7M4QX#Intent;scheme=snesjunto;package=com\.affonso\.snesjunto;/);
   assert.match(html, /K7M 4QX/);
   assert.match(html, /releases\/latest/);
+});
+
+test("o cartão do convite tem imagem com endereço completo, e ela existe", async () => {
+  const html = await linkPage("/j/K7M4QX", "https://convites.exemplo")!.text();
+  assert.match(html, /<meta property="og:image" content="https:\/\/convites\.exemplo\/convite\.png">/);
+  assert.match(html, /<meta property="og:title" content="Toque para entrar na partida">/);
+  const png = readFileSync(new URL("../public/convite.png", import.meta.url));
+  assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1200, 630]);
+  assert.ok(png.length < 300_000); // acima disso o WhatsApp pode ignorar a imagem
 });
 
 test("código inválido não aparece na página", async () => {
