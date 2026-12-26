@@ -150,9 +150,7 @@ internal class RoutedHub(private val raw: Signal, private val isHost: Boolean) :
         val type = m.optString("type")
         val slot = if (!isHost) 0 else m.optInt(if (type == "peer") "slot" else "from", -1)
         if (isHost && slot !in 1..3) return
-        if (type == "peer") onPeer(slot, m.optBoolean("online"))
-        // O aviso `peer` também vai ao par, para quem ainda o lê direto do sinal.
-        peer(slot).onText(text)
+        if (type == "peer") onPeer(slot, m.optBoolean("online")) else peer(slot).onText(text)
     }
 
     override fun peer(slot: Int): Signal = synchronized(peers) { peers.getOrPut(slot) { PeerSignal(slot) } }

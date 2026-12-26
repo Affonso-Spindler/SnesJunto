@@ -20,11 +20,14 @@ import com.affonso.snesjunto.input.TriggerEvent
 import com.affonso.snesjunto.library.Game
 import com.affonso.snesjunto.library.GameLibrary
 import com.affonso.snesjunto.net.Emojis
+import com.affonso.snesjunto.net.GuestHub
+import com.affonso.snesjunto.net.Hub
 import com.affonso.snesjunto.net.InviteException
+import com.affonso.snesjunto.net.Link
+import com.affonso.snesjunto.net.LinkState
 import com.affonso.snesjunto.net.NetSession
 import com.affonso.snesjunto.net.NetState
-import com.affonso.snesjunto.net.PeerLink
-import com.affonso.snesjunto.net.Signal
+import com.affonso.snesjunto.net.PeerHub
 import com.affonso.snesjunto.net.SignalingClient
 import com.affonso.snesjunto.net.Ticket
 import com.affonso.snesjunto.net.Versions
@@ -84,7 +87,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     private var onlineCode: String? = null
 
     private var net: NetSession? = null
-    private var link: PeerLink? = null
+    private var hub: Hub? = null
     private var onlineJobs: Job? = null
     private var scanJob: Job? = null
     private var noticeJob: Job? = null
@@ -204,18 +207,17 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         onlineCode = ticket.code
         val ice = server.iceServers(ticket)
         if (session !== s) return // cancelou enquanto conectava
-        // Por enquanto, um só par: o convidado 1 para o host, o host para o convidado. Fechar o par fecha o canal.
-        val hub = server.open(ticket)
-        val peer = hub.peer(if (isHost) 1 else 0)
-        val l = PeerLink(app, object : Signal by peer { override fun close() { peer.close(); hub.close() } }, ice, isHost)
-        val n = NetSession(l, s, isHost, Versions(PROTOCOL, SnesCore.coreVersion()), if (isHost) s.fps() else 60.0, ::readPad, SystemClock::elapsedRealtime)
+        val signals = server.open(ticket)
+        val h: Hub = if (isHost) PeerHub(app, signals, ice) else GuestHub(app, signals, ice)
+        // Por enquanto, um só par: o convidado 1 para o host, o host para o convidado.
+        val n = NetSession(h.only(if (isHost) 1 else 0), s, isHost, Versions(PROTOCOL, SnesCore.coreVersion()), if (isHost) s.fps() else 60.0, ::readPad, SystemClock::elapsedRealtime)
         setup(n)
         n.onState = { state -> viewModelScope.launch { onNetState(n, s, state, isHost) } }
         n.onEmoji = { emoji, mine -> viewModelScope.launch { if (net === n) showEmoji(emoji, mine) } }
         s.attach(n)
-        net = n; link = l; netState = NetState.Connecting; this.isHost = isHost
+        net = n; hub = h; netState = NetState.Connecting; this.isHost = isHost
         onlineJobs = viewModelScope.launch(Dispatchers.Default) { while (isActive) { s.post(n::tick); delay(50) } }
-        l.start()
+        h.start()
     }
 
     private fun onNetState(n: NetSession, s: GameSession, state: NetState, isHost: Boolean) {
@@ -236,8 +238,8 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
 
     private fun stopOnline() {
         onlineJobs?.cancel()
-        link?.close()
-        net = null; link = null; netState = null; onlineCode = null
+        hub?.close()
+        net = null; hub = null; netState = null; onlineCode = null
         menuOpen = false; confirmLoad = false
         holds.clear()
         session?.run { pause(); detach() }
@@ -334,13 +336,13 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     /** Sai do jogo, do convite ou da tela de código. */
     fun leaveGame() {
         holds.clear()
-        val n = net; val l = link
-        net = null; link = null; netState = null; onlineCode = null
+        val n = net; val h = hub
+        net = null; hub = null; netState = null; onlineCode = null
         onlineJobs?.cancel()
         endNotice = null
         n?.leave()
         // Dá tempo de o "saí" chegar ao amigo antes de derrubar a conexão.
-        if (l != null) viewModelScope.launch(Dispatchers.Default + kotlinx.coroutines.NonCancellable) { delay(400); l.close() }
+        if (h != null) viewModelScope.launch(Dispatchers.Default + kotlinx.coroutines.NonCancellable) { delay(400); h.close() }
         closeSession()
     }
 
@@ -369,10 +371,23 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         } else if (screen == Screen.Library && session == null) refresh()
     }
 
-    override fun onCleared() { link?.close(); session?.close(); gamepads.close() }
+    override fun onCleared() { hub?.close(); session?.close(); gamepads.close() }
 
     private companion object {
         const val OFFLINE_BUILD = "Esta versão do app ainda não tem o modo online."
         const val EMOJI_ON_SCREEN_MS = 2500L
+    }
+}
+
+/** Um par do [Hub] visto como [Link], enquanto a partida só fala com um par (2 jogadores). */
+private fun Hub.only(slot: Int): Link {
+    val hub = this
+    return object : Link {
+        override var onMessage: (ByteArray) -> Unit = {}
+            set(value) { field = value; hub.onMessage = { s, b -> if (s == slot) value(b) } }
+        override var onState: (LinkState) -> Unit = {}
+            set(value) { field = value; hub.onState = { s, state -> if (s == slot) value(state) } }
+        override fun sendFast(b: ByteArray) = hub.sendFast(slot, b)
+        override fun sendReliable(b: ByteArray) = hub.sendReliable(slot, b)
     }
 }

@@ -35,7 +35,7 @@ class SignalingClientTest {
 
         assertEquals(listOf(2 to true), peers)
         assertEquals(listOf("ice"), got[1])
-        assertEquals(listOf("peer", "answer"), got[2])
+        assertEquals(listOf("answer"), got[2])
         assertEquals(listOf("offer"), got[3])
         assertSame(hub.peer(2), hub.peer(2))
     }
@@ -52,7 +52,7 @@ class SignalingClientTest {
         socket.onText("""{"type":"offer","sdp":"x"}""")
 
         assertEquals(0 to false, online)
-        assertEquals(2, got.size)
+        assertEquals(1, got.size)
     }
 
     @Test fun hostEnviaComTo() {
