@@ -7,9 +7,10 @@ object InviteLink {
 
     fun url(server: String, code: String) = "${server.trimEnd('/')}/j/$code"
 
-    /** Texto para o mensageiro; os asteriscos viram negrito no WhatsApp. */
-    fun message(server: String, code: String, game: String) =
-        "🎮 *Bora jogar ${title(game)}?*\nToque para entrar no SnesJunto\n\nCódigo: ${code.chunked(3).joinToString(" ")}\n${url(server, code)}"
+    /** Texto para o mensageiro; os asteriscos viram negrito no WhatsApp. [players]: capacidade da sala (2 ou 4). */
+    fun message(server: String, code: String, game: String, players: Int = 2) =
+        "🎮 *Bora jogar ${title(game)}?*\n${if (players > 2) "Até $players jogadores. " else ""}Toque para entrar no SnesJunto\n\n" +
+            "Código: ${code.chunked(3).joinToString(" ")}\n${url(server, code)}"
 
     /** Nome do jogo sem as marcas do arquivo no fim, como "(USA)" e "[!]". */
     fun title(name: String) = name.replace(TAGS, "").ifBlank { name }

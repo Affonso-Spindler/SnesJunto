@@ -23,6 +23,7 @@ import com.affonso.snesjunto.net.Emojis
 import com.affonso.snesjunto.net.GuestHub
 import com.affonso.snesjunto.net.Hub
 import com.affonso.snesjunto.net.InviteException
+import com.affonso.snesjunto.net.Msg
 import com.affonso.snesjunto.net.NetEvent
 import com.affonso.snesjunto.net.NetSession
 import com.affonso.snesjunto.net.NetState
@@ -72,9 +73,10 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     var menuOpen by mutableStateOf(false); private set
     /** Aviso curto sobre o jogo, sem interromper. */
     var notice by mutableStateOf<String?>(null); private set
-    /** Emojis da partida online na tela agora: o meu e o do amigo. */
+    /** Emojis da partida online na tela agora: o meu e o do último amigo que mandou ([friendEmojiFrom], índice do controle). */
     var myEmoji by mutableStateOf<String?>(null); private set
     var friendEmoji by mutableStateOf<String?>(null); private set
+    var friendEmojiFrom by mutableStateOf(0); private set
     /** Pergunta antes de carregar o save rápido. */
     var confirmLoad by mutableStateOf(false); private set
     /** Situação da partida online, ou `null` no modo solo. */
@@ -85,12 +87,16 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     var onlinePlayers by mutableStateOf(0); private set
     /** Meu controle na partida online, como índice: 0 = host (controle 1); convidado, a vaga (controle vaga + 1). */
     var myPlayer by mutableStateOf(0); private set
+    /** Sala de espera da sala de "até 4": quem já entrou, pelo último [NetState.Lobby] (índices, inclui o host). */
+    var lobbyPlayers by mutableStateOf(emptySet<Int>()); private set
     var endNotice by mutableStateOf<EndNotice?>(null); private set
     var session: GameSession? = null; private set
     /** Código de um link tocado, à espera de o app poder entrar na partida. */
     var pendingInvite by mutableStateOf<String?>(null); private set
     /** Código da partida ou do convite atual. */
     private var onlineCode: String? = null
+    /** Nome do jogo da partida online, para os avisos do host. */
+    private var onlineGame = ""
 
     private var net: NetSession? = null
     private var hub: Hub? = null
@@ -148,6 +154,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         try {
             val ticket = server.create(players)
             session = opened
+            onlineGame = game.name
             startOnline(server, ticket, opened, isHost = true) { it.setGame(id, game.name) }
             screen = Screen.Invite(ticket.code, game.name)
         } catch (e: InviteException) {
@@ -224,9 +231,10 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         )
         setup(n)
         n.onState = { state -> viewModelScope.launch { onNetState(n, s, state, isHost) } }
-        n.onEvent = { e -> if (e is NetEvent.Emoji) viewModelScope.launch { if (net === n) showEmoji(e.text, e.mine) } }
+        n.onEvent = { e -> viewModelScope.launch { if (net === n) onNetEvent(e) } }
         s.attach(n)
         net = n; hub = h; netState = n.state; this.isHost = isHost; onlinePlayers = ticket.players; myPlayer = ticket.slot
+        lobbyPlayers = (n.state as? NetState.Lobby)?.players ?: emptySet()
         onlineJobs = viewModelScope.launch(Dispatchers.Default) {
             // Convidado: o ticket guardado continua em uso enquanto a partida dura.
             if (!isHost) launch { while (isActive) { saved.touch(ticket.code); delay(TOUCH_EVERY_MS) } }
@@ -237,9 +245,12 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
 
     private fun onNetState(n: NetSession, s: GameSession, state: NetState, isHost: Boolean) {
         if (net !== n) return // aviso atrasado de uma partida já encerrada
-        // Fim normal: entrar de novo é como convidado novo. Fim por queda da conexão guarda o ticket para a volta.
-        if (!isHost && state is NetState.Ended && netState !is NetState.Reconnecting) saved.forget()
+        // Fim normal: entrar de novo é como convidado novo. Fim pela queda da minha conexão guarda o ticket para a volta.
+        val dropped = !isHost && state is NetState.Ended && (netState as? NetState.Reconnecting)?.players?.contains(myPlayer) == true
+        if (!isHost && state is NetState.Ended && !dropped) saved.forget()
+        val code = onlineCode
         netState = state
+        if (state is NetState.Lobby) lobbyPlayers = state.players
         Log.i("SnesJunto", "partida: $state, atraso ${n.delay}, quadro ${s.frame}")
         when (state) {
             NetState.Playing, is NetState.Paused -> if (screen != Screen.Playing) {
@@ -248,7 +259,11 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                 if (!visible) n.pause()
             }
             is NetState.Failed -> { val end = screen == Screen.Playing; stopOnline(); if (end) endNotice = EndNotice(state.message, isHost) else { closeSession(); message = state.message } }
-            is NetState.Ended -> { stopOnline(); if (screen == Screen.Playing) endNotice = EndNotice(state.message, isHost) else { closeSession(); message = state.message } }
+            is NetState.Ended -> {
+                val text = if (dropped && code != null) "A conexão caiu. Para voltar, entre de novo com o código ${code.chunked(3).joinToString(" ")}." else state.message
+                stopOnline()
+                if (screen == Screen.Playing) endNotice = EndNotice(text, isHost) else { closeSession(); message = text }
+            }
             else -> Unit
         }
     }
@@ -257,10 +272,32 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     private fun stopOnline() {
         onlineJobs?.cancel()
         hub?.close()
-        net = null; hub = null; netState = null; onlineCode = null; onlinePlayers = 0; myPlayer = 0
+        net = null; hub = null; netState = null; onlineCode = null; onlinePlayers = 0; myPlayer = 0; lobbyPlayers = emptySet()
         menuOpen = false; confirmLoad = false
         holds.clear()
         session?.run { pause(); detach() }
+    }
+
+    /**
+     * Avisos da partida. Na sala de 2, só os emojis, como antes. Entradas, voltas e saídas só aparecem com o jogo na
+     * tela; na sala de espera, as vagas já mostram quem está.
+     */
+    private fun onNetEvent(e: NetEvent) {
+        if (e is NetEvent.Emoji) return showEmoji(e.text, e.from, e.mine)
+        if (onlinePlayers <= 2) return
+        val playing = screen == Screen.Playing
+        when (e) {
+            is NetEvent.Joined -> if (playing) announce("O controle ${e.player + 1} entrou.")
+            is NetEvent.Returned -> if (playing) announce("O controle ${e.player + 1} voltou.")
+            is NetEvent.Absent -> announce("O controle ${e.player + 1} não voltou. O jogo segue sem ele até ele entrar de novo.")
+            is NetEvent.Left -> if (playing) announce("O controle ${e.player + 1} saiu. O jogo segue sem ele.")
+            is NetEvent.Refused -> announce(when (e.reason) {
+                Msg.REJECT_VERSION -> "Atualizem todos para a mesma versão."
+                Msg.REJECT_GAME -> "O controle ${e.player + 1} precisa do mesmo arquivo de: $onlineGame"
+                else -> "O controle ${e.player + 1} não pôde jogar."
+            })
+            is NetEvent.Emoji -> Unit
+        }
     }
 
     /** Host, sala de "até 4": começa a partida com quem já entrou. */
@@ -309,13 +346,13 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         net?.pause() ?: session?.pause()
     }
 
-    private fun showEmoji(emoji: String, mine: Boolean) {
+    private fun showEmoji(emoji: String, from: Int, mine: Boolean) {
         if (mine) {
             myEmojiJob?.cancel()
             myEmojiJob = viewModelScope.launch { myEmoji = emoji; delay(EMOJI_ON_SCREEN_MS); myEmoji = null }
         } else {
             friendEmojiJob?.cancel()
-            friendEmojiJob = viewModelScope.launch { friendEmoji = emoji; delay(EMOJI_ON_SCREEN_MS); friendEmoji = null }
+            friendEmojiJob = viewModelScope.launch { friendEmoji = emoji; friendEmojiFrom = from; delay(EMOJI_ON_SCREEN_MS); friendEmoji = null }
         }
     }
 
@@ -349,17 +386,19 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         }
         closeMenu()
     }
-    private fun toast(text: String) {
+    private fun toast(text: String, ms: Long = 1800) {
         noticeJob?.cancel()
-        noticeJob = viewModelScope.launch { notice = text; delay(1800); notice = null }
+        noticeJob = viewModelScope.launch { notice = text; delay(ms); notice = null }
     }
+    /** Aviso da partida com vários jogadores: mais tempo na tela, para dar de ler. */
+    private fun announce(text: String) = toast(text, ANNOUNCE_MS)
 
     /** Sai do jogo, do convite ou da tela de código. */
     fun leaveGame() {
         holds.clear()
         val n = net; val h = hub
         if (n != null && !isHost) saved.forget() // saída voluntária do convidado
-        net = null; hub = null; netState = null; onlineCode = null; onlinePlayers = 0; myPlayer = 0
+        net = null; hub = null; netState = null; onlineCode = null; onlinePlayers = 0; myPlayer = 0; lobbyPlayers = emptySet()
         onlineJobs?.cancel()
         endNotice = null
         n?.leave()
@@ -398,6 +437,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     private companion object {
         const val OFFLINE_BUILD = "Esta versão do app ainda não tem o modo online."
         const val EMOJI_ON_SCREEN_MS = 2500L
+        const val ANNOUNCE_MS = 4000L
         const val TOUCH_EVERY_MS = 60_000L
     }
 }

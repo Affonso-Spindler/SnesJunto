@@ -179,7 +179,7 @@ class NetSessionTest {
     @Test fun versoesDiferentes() {
         val h = Lado(0); val g = Lado(1, versao = Versions(1, "outro"))
         liga(h, g); roda(500, h, g)
-        for (l in listOf(h, g)) assertEquals(NetState.Failed("Atualizem os dois para a mesma versão."), l.estado)
+        for (l in listOf(h, g)) assertEquals(NetState.Failed("Atualizem todos para a mesma versão."), l.estado)
     }
 
     @Test fun amigoSemOJogo() {
@@ -563,7 +563,7 @@ class NetSessionTest {
         assertTrue(NetEvent.Refused(2, Msg.REJECT_GAME) in h.eventos)
         assertTrue(NetEvent.Refused(3, Msg.REJECT_VERSION) in h.eventos)
         assertEquals(NetState.Failed("Você precisa do mesmo arquivo de: Super Bomberman"), semJogo.estado)
-        assertEquals(NetState.Failed("Atualizem os dois para a mesma versão."), outraVersao.estado)
+        assertEquals(NetState.Failed("Atualizem todos para a mesma versão."), outraVersao.estado)
         assertEquals(NetState.Playing, h.estado); assertEquals(NetState.Playing, g1.estado)
         assertEquals(1, h.core.carregados.size); assertEquals(1, g1.core.carregados.size)
     }

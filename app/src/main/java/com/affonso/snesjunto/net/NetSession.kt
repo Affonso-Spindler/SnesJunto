@@ -413,7 +413,7 @@ class NetSession(
     }
 
     private fun rejection(reason: Int, mine: Boolean) = when (reason) {
-        Msg.REJECT_VERSION -> "Atualizem os dois para a mesma versão."
+        Msg.REJECT_VERSION -> "Atualizem todos para a mesma versão."
         // Quem não tem o arquivo é sempre o convidado.
         Msg.REJECT_GAME -> if (isHost) "Seu amigo precisa do mesmo arquivo de: $gameName" else "Você precisa do mesmo arquivo de: $gameName"
         Msg.REJECT_DESYNC -> "O jogo saiu de sincronia e foi encerrado."

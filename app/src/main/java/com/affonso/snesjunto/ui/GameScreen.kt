@@ -29,11 +29,16 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.affonso.snesjunto.core.GameRenderer
 import com.affonso.snesjunto.input.TouchLayout
 import com.affonso.snesjunto.net.NetState
+import kotlinx.coroutines.delay
 
 @Composable
 fun GameScreen(vm: AppViewModel) {
     val pads by vm.gamepads.connected.collectAsStateWithLifecycle()
     BackHandler { if (vm.confirmLoad) vm.answerLoad(false) else if (vm.menuOpen) vm.closeMenu() else vm.openMenu() }
+    val room4 = vm.onlinePlayers > 2
+    // Sala de "até 4": por alguns segundos ao começar, lembra qual controle é o seu.
+    var badge by remember { mutableStateOf(room4) }
+    LaunchedEffect(Unit) { delay(BADGE_MS); badge = false }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(factory = { context ->
@@ -57,19 +62,35 @@ fun GameScreen(vm: AppViewModel) {
         IconButton(vm::openMenu, Modifier.align(Alignment.TopCenter)) {
             Icon(Icons.Default.Menu, "Menu", tint = Color.White.copy(alpha = .5f))
         }
-        if (vm.menuOpen) GameMenu(vm) else if (vm.confirmLoad) ConfirmLoad(vm) else NetStatus(vm.netState)
+        if (vm.menuOpen) GameMenu(vm) else if (vm.confirmLoad) ConfirmLoad(vm) else NetStatus(vm.netState, room4, vm.myPlayer)
         if (vm.netState != null) {
             vm.myEmoji?.let { EmojiBubble(it, "Você", Modifier.align(Alignment.TopStart)) }
-            vm.friendEmoji?.let { EmojiBubble(it, "Amigo", Modifier.align(Alignment.TopEnd)) }
+            vm.friendEmoji?.let { EmojiBubble(it, if (room4) "Controle ${vm.friendEmojiFrom + 1}" else "Amigo", Modifier.align(Alignment.TopEnd)) }
         }
         vm.endNotice?.let { EndDialog(vm, it) }
-        vm.notice?.let {
-            Surface(Modifier.align(Alignment.TopCenter).padding(top = 56.dp), color = Color.Black.copy(alpha = .75f), contentColor = Color.White, shape = MaterialTheme.shapes.medium) {
-                Text(it, Modifier.padding(horizontal = 20.dp, vertical = 10.dp))
-            }
+        Column(Modifier.align(Alignment.TopCenter).padding(top = 56.dp), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
+            if (badge && vm.netState != null) Toast("Você é o controle ${vm.myPlayer + 1}")
+            vm.notice?.let { Toast(it) }
         }
     }
 }
+
+@Composable
+private fun Toast(text: String) {
+    Surface(color = Color.Black.copy(alpha = .75f), contentColor = Color.White, shape = MaterialTheme.shapes.medium) {
+        Text(text, Modifier.padding(horizontal = 20.dp, vertical = 10.dp))
+    }
+}
+
+private const val BADGE_MS = 3000L
+
+/** "o controle 2" ou "os controles 2 e 3"; [players] em índices (0 = controle 1). */
+private fun controls(players: Collection<Int>): String {
+    val n = players.sorted().map { it + 1 }
+    return if (n.size == 1) "o controle ${n[0]}" else "os controles ${n.dropLast(1).joinToString(", ")} e ${n.last()}"
+}
+
+private fun String.capitalized() = replaceFirstChar { it.uppercase() }
 
 /** Sem [Surface], que seguraria os toques dos botões L e R logo atrás. */
 @Composable
@@ -142,7 +163,11 @@ private fun ConfirmLoad(vm: AppViewModel) {
         Card(Modifier.width(320.dp)) {
             Column(Modifier.padding(20.dp), Arrangement.spacedBy(8.dp)) {
                 Text("Carregar o último save?", style = MaterialTheme.typography.titleLarge)
-                Text(if (vm.netState == null) "O que você jogou depois dele será perdido." else "Você e seu amigo voltam juntos para o save. O que jogaram depois dele será perdido.")
+                Text(when {
+                    vm.netState == null -> "O que você jogou depois dele será perdido."
+                    vm.onlinePlayers > 2 -> "Todos voltam juntos para o save. O que jogaram depois dele será perdido."
+                    else -> "Você e seu amigo voltam juntos para o save. O que jogaram depois dele será perdido."
+                })
                 Button({ vm.answerLoad(true) }, Modifier.fillMaxWidth()) { Text("Carregar (A)") }
                 OutlinedButton({ vm.answerLoad(false) }, Modifier.fillMaxWidth()) { Text("Cancelar (B)") }
             }
@@ -150,13 +175,29 @@ private fun ConfirmLoad(vm: AppViewModel) {
     }
 }
 
+/** Sala de 2: os textos de sempre. Sala de "até 4" ([room4]): diz quem; [me] é o meu índice. */
 @Composable
-private fun NetStatus(state: NetState?) {
+private fun NetStatus(state: NetState?, room4: Boolean, me: Int) {
     val text = when (state) {
-        is NetState.Waiting -> "Aguardando amigo…"
-        is NetState.Reconnecting -> "Conexão caiu. Reconectando…"
+        is NetState.Waiting ->
+            if (room4 && state.players.isNotEmpty()) "Aguardando ${controls(state.players)}…" else "Aguardando amigo…"
+        is NetState.Reconnecting -> {
+            val others = state.players - me
+            when {
+                !room4 || me in state.players || others.isEmpty() -> "Conexão caiu. Reconectando…"
+                others.size == 1 -> "${controls(others).capitalized()} caiu. Esperando ele voltar…"
+                else -> "${controls(others).capitalized()} caíram. Esperando eles voltarem…"
+            }
+        }
         NetState.Syncing, NetState.Connecting -> "Sincronizando…"
-        is NetState.Paused -> if (state.byMe) "Pausado" else "Seu amigo pausou"
+        is NetState.Paused -> {
+            val others = state.players - me
+            when {
+                state.byMe -> "Pausado"
+                !room4 || others.isEmpty() -> "Seu amigo pausou"
+                else -> "${controls(others).capitalized()} ${if (others.size == 1) "pausou" else "pausaram"}"
+            }
+        }
         else -> return
     }
     Box(Modifier.fillMaxSize(), Alignment.Center) {
