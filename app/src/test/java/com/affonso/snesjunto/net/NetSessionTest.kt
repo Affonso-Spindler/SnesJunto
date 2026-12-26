@@ -465,7 +465,7 @@ class NetSessionTest {
         val (h, g1, g2, g3) = sala(3)
         desliga(h, g3)
         val parou = h.core.frame
-        roda(11_000, h, g1, g2)
+        roda(13_000, h, g1, g2) // 10 s parado + ~3 s jogando sem a vaga 3
         for (l in listOf(h, g1, g2)) assertEquals(NetState.Playing, l.estado)
         assertTrue(h.core.frame > parou + 30)
         assertTrue(NetEvent.Absent(3) in h.eventos); assertTrue(NetEvent.Absent(3) in g1.eventos)

@@ -68,7 +68,7 @@ class PeerLinkTest {
         val ida = canal.peer(slot); val volta = dele.peer(0)
         ida.outro = volta; volta.outro = ida
         val c = Convidado(GuestHub(contexto, dele, emptyList()))
-        c.hub.onState = { c.estados.add(it) }
+        c.hub.onState = { _, s -> c.estados.add(s) }
         c.hub.onMessage = { _, b -> c.msgs.add(b) }
         c.hub.start()
         abertas.add(c.hub::close)
