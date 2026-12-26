@@ -223,7 +223,7 @@ class NetSessionTest {
 
     @Test fun emojiNaoVaiSemConexaoNemAceitaTextoQualquer() {
         val (h, g) = partida()
-        h.link.onMessage(Packets.encode(Msg.Emoji("um texto qualquer")))
+        h.link.onMessage(Packets.encode(Msg.Emoji(1, "um texto qualquer")))
         desliga(h, g); h.s.sendEmoji("😜")
         assertTrue(h.emojis.isEmpty())
     }
@@ -270,8 +270,8 @@ class NetSessionTest {
     @Test fun lixoNaRedeNaoDerruba() {
         val (h, g) = partida()
         repeat(300) { h.link.onMessage(sorte.nextBytes(sorte.nextInt(60))) }
-        h.link.onMessage(Packets.encode(Msg.StateBegin(9, 0, 3, Int.MAX_VALUE, Int.MAX_VALUE)))
-        g.link.onMessage(Packets.encode(Msg.StateBegin(9, 0, 3, Int.MAX_VALUE, Int.MAX_VALUE)))
+        h.link.onMessage(Packets.encode(Msg.StateBegin(9, 0, 3, Int.MAX_VALUE, Int.MAX_VALUE, 0b11)))
+        g.link.onMessage(Packets.encode(Msg.StateBegin(9, 0, 3, Int.MAX_VALUE, Int.MAX_VALUE, 0b11)))
         roda(1000, h, g)
         assertEquals(NetState.Playing, h.estado)
     }

@@ -35,8 +35,9 @@ class NetSession(
     private var gameId: String? = null
     private var gameName = ""
     // Por ora, 2 jogadores: host no controle 0, convidado no 1; cada um tem só o outro como par.
+    private val me = if (isHost) 0 else 1
     private val peer = if (isHost) 1 else 0
-    private val lockstep = Lockstep(if (isHost) 0 else 1, isHost, DelayPolicy.MIN)
+    private val lockstep = Lockstep(me, isHost, DelayPolicy.MIN)
     private var epoch = 0
     private var playing = false        // estado sincronizado; a partida pode andar
     private var everConnected = false
@@ -76,7 +77,7 @@ class NetSession(
     fun resume() = core.post {
         if (!finished && iPaused) {
             iPaused = false
-            send(Msg.Resume)
+            send(Msg.Resume(me))
             if (!peerPaused) lockstep.clearPause()
             waitingSince = NEVER
             refreshState()
@@ -100,7 +101,7 @@ class NetSession(
         val connected = everConnected && disconnectedAt == NEVER
         if (!finished && connected && (lastEmoji == NEVER || now - lastEmoji >= EMOJI_MS)) {
             lastEmoji = now
-            send(Msg.Emoji(emoji))
+            send(Msg.Emoji(me, emoji))
             onEmoji(emoji, true)
         }
     }
@@ -154,7 +155,7 @@ class NetSession(
             LinkState.Connected -> {
                 everConnected = true; disconnectedAt = NEVER
                 stopPlaying(NetState.Syncing)
-                if (isHost) gameId?.let { send(Msg.Hello(versions.protocol, versions.core, it, gameName)) }
+                if (isHost) gameId?.let { send(Msg.Hello(versions.protocol, versions.core, it, gameName, me)) }
             }
             LinkState.Disconnected -> if (everConnected && disconnectedAt == NEVER) {
                 disconnectedAt = clock()
@@ -177,12 +178,13 @@ class NetSession(
             is Msg.Start -> if (!isHost && m.epoch == epoch && incoming == null) startPlaying()
             is Msg.Hash -> if (m.epoch == epoch && playing) { peerHashes[m.frame] = m.hash; compare(m.frame) }
             is Msg.Pause -> if (playing) { peerPaused = true; lockstep.schedulePause(m.frame); waitingSince = NEVER; refreshState() }
-            Msg.Resume -> { peerPaused = false; if (!iPaused) lockstep.clearPause(); waitingSince = NEVER; refreshState() }
+            is Msg.Resume -> { peerPaused = false; if (!iPaused) lockstep.clearPause(); waitingSince = NEVER; refreshState() }
             is Msg.Ping -> link.sendFast(Packets.encode(Msg.Pong(m.time)))
             is Msg.Pong -> if (probing) (clock() - m.time).takeIf { it in 0..5000 }?.let { rtts.add(it.toDouble()) }
             is Msg.Delay -> if (playing) raiseDelay(m.frames)
             is Msg.Emoji -> if (Emojis.isKnown(m.text)) onEmoji(m.text, false)
             Msg.Bye -> finish(NetState.Ended("Seu amigo saiu da partida."))
+            is Msg.Leave, is Msg.Peers -> Unit // só com mais de 2 jogadores
         }
     }
 
@@ -193,7 +195,7 @@ class NetSession(
             probing = true; probeStart = clock(); lastProbe = 0; rtts.clear()
             return
         }
-        val answer = { send(Msg.Hello(versions.protocol, versions.core, m.gameId, m.gameName)) }
+        val answer = { send(Msg.Hello(versions.protocol, versions.core, m.gameId, m.gameName, me)) }
         if (gameId == m.gameId) return answer()
         gameName = m.gameName
         prepareGame(m.gameId, m.gameName) { ok -> core.post { if (!finished) if (ok) answer() else reject(Msg.REJECT_GAME) } }
@@ -228,7 +230,7 @@ class NetSession(
         delay = newDelay
         val state = core.save()
         val chunks = deflate(state).asList().chunked(CHUNK)
-        send(Msg.StateBegin(epoch, core.frame, delay, state.size, chunks.size))
+        send(Msg.StateBegin(epoch, core.frame, delay, state.size, chunks.size, ACTIVE))
         chunks.forEachIndexed { i, c -> send(Msg.StateChunk(epoch, i, c.toByteArray())) }
         // O host também carrega: os dois partem exatamente dos mesmos bytes.
         core.load(state)
@@ -272,7 +274,7 @@ class NetSession(
     private fun announcePause() {
         val at = core.frame + delay
         lockstep.schedulePause(at)
-        send(Msg.Pause(at))
+        send(Msg.Pause(me, at))
     }
 
     private fun compare(frame: Int) {
@@ -336,6 +338,7 @@ class NetSession(
     private companion object {
         const val NEVER = Long.MIN_VALUE
         val PLAYERS = setOf(0, 1)
+        val ACTIVE = PLAYERS.fold(0) { m, p -> m or (1 shl p) }
         const val RECONNECT_MS = 60_000L
         const val RESEND_MS = 8L
         const val WAITING_MS = 500L
