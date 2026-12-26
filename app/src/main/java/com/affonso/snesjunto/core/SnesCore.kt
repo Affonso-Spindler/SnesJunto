@@ -8,7 +8,13 @@ object SnesCore {
 
     external fun load(rom: ByteArray): Boolean
     external fun unload()
-    external fun runFrame(p1: Int, p2: Int)
+
+    /** Um quadro com os controles 1 a 4. Parâmetros soltos para não alocar por quadro. */
+    external fun runFrame(p1: Int, p2: Int, p3: Int, p4: Int)
+
+    /** Liga ou desliga o multitap na porta 2. Chamar logo após [load], antes do primeiro quadro. */
+    external fun setMultitap(on: Boolean)
+
     external fun saveState(): ByteArray
     external fun loadState(data: ByteArray): Boolean
     external fun stateHash(): Long

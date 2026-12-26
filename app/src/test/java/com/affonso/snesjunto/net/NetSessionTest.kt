@@ -53,7 +53,7 @@ class NetSessionTest {
             if (agora < proximo) return
             botao = sorte.nextInt(0x1000)
             val i = s.inputsFor(core.frame) ?: return
-            core.valor = core.valor * 1_000_003 + i.p1 * 7919 + i.p2
+            core.valor = core.valor * 1_000_003 + i.pads[0] * 7919 + i.pads[1]
             core.frame++
             s.onFrame(core.frame)
             proximo = maxOf(proximo + 16.6, agora - 50.0)

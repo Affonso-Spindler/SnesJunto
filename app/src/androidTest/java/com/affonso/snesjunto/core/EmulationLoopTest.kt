@@ -29,7 +29,7 @@ class EmulationLoopTest {
     @Test fun ritmo() {
         val fim = CountDownLatch(1)
         var t0 = 0L; var t1 = 0L
-        val l = inicia({ FrameInputs(0, 0) }) {
+        val l = inicia({ FrameInputs(intArrayOf(0, 0, 0, 0)) }) {
             if (it == 30) t0 = System.nanoTime()
             if (it == 150) { t1 = System.nanoTime(); fim.countDown() }
         }
@@ -39,14 +39,14 @@ class EmulationLoopTest {
     }
 
     @Test fun esperaQuandoSemEntrada() {
-        val l = inicia({ if (it < 5) FrameInputs(0, 0) else null })
+        val l = inicia({ if (it < 5) FrameInputs(intArrayOf(0, 0, 0, 0)) else null })
         l.resume()
         Thread.sleep(400)
         assertEquals(5, quadros.get())
     }
 
     @Test fun pausaParaEContinuaAtendendoTarefas() {
-        val l = inicia({ FrameInputs(0, 0) })
+        val l = inicia({ FrameInputs(intArrayOf(0, 0, 0, 0)) })
         l.resume(); Thread.sleep(200); l.pause()
         val parado = l.onCoreThread { quadros.get() }
         Thread.sleep(200)
@@ -55,7 +55,7 @@ class EmulationLoopTest {
     }
 
     @Test fun entregaImagem() {
-        val l = inicia({ FrameInputs(Buttons16, 0) })
+        val l = inicia({ FrameInputs(intArrayOf(Buttons16, 0, 0, 0)) })
         l.resume(); Thread.sleep(300)
         val buf = ByteBuffer.allocateDirect(SnesCore.FRAME_BYTES)
         val tam = SnesCore.copyFrame(buf)

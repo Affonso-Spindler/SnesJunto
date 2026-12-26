@@ -15,10 +15,10 @@ class LockstepTest {
             guest.onPacket(host.submitLocal(f, 0x10 + f))
             host.onPacket(guest.submitLocal(f, 0x20 + f))
         }
-        for (f in 0..2) assertEquals(FrameInputs(0, 0), host.inputsFor(f))
-        assertEquals(FrameInputs(0x10, 0x20), host.inputsFor(3))
+        for (f in 0..2) assertEquals(FrameInputs(intArrayOf(0, 0, 0, 0)), host.inputsFor(f))
+        assertEquals(FrameInputs(intArrayOf(0x10, 0x20, 0, 0)), host.inputsFor(3))
         for (f in 0..2) guest.inputsFor(f)
-        assertEquals(FrameInputs(0x10, 0x20), guest.inputsFor(3))
+        assertEquals(FrameInputs(intArrayOf(0x10, 0x20, 0, 0)), guest.inputsFor(3))
     }
 
     @Test fun nuncaAdivinha() {
@@ -52,7 +52,7 @@ class LockstepTest {
             }
         }
         assertEquals(a.visto, b.visto)
-        assertEquals(true, a.visto.drop(10).any { it.p1 != 0 && it.p2 != 0 })
+        assertEquals(true, a.visto.drop(10).any { it.pads[0] != 0 && it.pads[1] != 0 })
     }
 
     @Test fun aumentoDeAtrasoRepeteOUltimoComando() {
@@ -61,7 +61,7 @@ class LockstepTest {
         for (f in 0..2) guest.inputsFor(f)
         for (f in 3..5) guest.submitLocal(f, 0)
         // f0 -> 3, f1 -> 4, lacunas 5 e 6 repetem 2, f2 -> 7
-        assertEquals(listOf(1, 2, 2), (3..5).map { guest.inputsFor(it)!!.p1 })
+        assertEquals(listOf(1, 2, 2), (3..5).map { guest.inputsFor(it)!!.pads[0] })
     }
 
     @Test fun pausaNoQuadroCombinadoERetoma() {
@@ -71,7 +71,7 @@ class LockstepTest {
             l.inputsFor(0); l.inputsFor(1)
             assertNull(l.inputsFor(2))
             l.clearPause()
-            assertEquals(FrameInputs(0, 0), l.inputsFor(2))
+            assertEquals(FrameInputs(intArrayOf(0, 0, 0, 0)), l.inputsFor(2))
         }
     }
 
@@ -83,7 +83,7 @@ class LockstepTest {
         host.submitLocal(3, 0)
         assertNull(host.inputsFor(3))
         host.onPacket(bom)
-        assertEquals(5, host.inputsFor(3)!!.p2)
+        assertEquals(5, host.inputsFor(3)!!.pads[1])
     }
 
     @Test fun pacoteDeAntesDoReenvioDeEstadoEDescartado() {
@@ -94,7 +94,7 @@ class LockstepTest {
         assertNull(host.inputsFor(3))
         guest.resetTo(frame = 0, delay = 3, epoch = 1)
         host.onPacket(guest.submitLocal(0, 7))
-        assertEquals(7, host.inputsFor(3)!!.p2)
+        assertEquals(7, host.inputsFor(3)!!.pads[1])
     }
 
     @Test fun atrasoInicial() {

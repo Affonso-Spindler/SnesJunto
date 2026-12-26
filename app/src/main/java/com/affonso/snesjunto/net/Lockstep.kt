@@ -76,7 +76,7 @@ class Lockstep(private val isHost: Boolean, delay: Int) : InputSource {
         // Só depois de confirmado o comando local pode ser esquecido.
         remote.remove(frame - 1)
         local.keys.removeAll { it < frame && it < firstUnacked }
-        return if (isHost) FrameInputs(mine, theirs) else FrameInputs(theirs, mine)
+        return FrameInputs(if (isHost) intArrayOf(mine, theirs, 0, 0) else intArrayOf(theirs, mine, 0, 0))
     }
 
     companion object {
