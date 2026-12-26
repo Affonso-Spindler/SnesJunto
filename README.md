@@ -10,7 +10,7 @@ Emulador de Super Nintendo para Android, feito para jogar com um amigo pela inte
 
 - Lê os jogos de uma pasta do celular (`.sfc`, `.smc` ou `.zip`).
 - Reconhece controles Bluetooth e permite trocar os botões. Sem controle, mostra os botões na tela.
-- Salva e carrega o jogo na hora, no modo solo.
+- Salva e carrega o jogo na hora, sozinho ou na partida online.
 - Chama um amigo com um código de 6 caracteres.
 - Troca emojis durante a partida online.
 
@@ -45,10 +45,16 @@ Os celulares se conectam diretamente um ao outro, e algumas redes bloqueiam isso
 
 | | Sozinho | Online |
 |---|---|---|
-| **L2** | Salva o jogo, substituindo o save rápido anterior | Manda um emoji amigável |
-| **R2** | Pergunta e carrega o último save rápido | Manda um emoji de provocação |
+| **L2** | Salva o jogo | Toque: emoji amigável. Segurar: salva |
+| **R2** | Pergunta e carrega o último save | Toque: emoji de provocação. Segurar: pergunta e carrega |
 
-Eles funcionam só no controle, não nos botões da tela.
+Eles funcionam só no controle, não nos botões da tela. Salvar e carregar também estão no menu do jogo (☰).
+
+Há um save por jogo, e salvar de novo substitui o anterior. Na partida online:
+
+- só quem convidou salva e carrega, e o save fica no celular dele;
+- ao carregar, os dois voltam juntos para o mesmo ponto;
+- para continuar outro dia, quem convidou chama o amigo de novo para o mesmo jogo e carrega o save.
 
 ## Para desenvolvedores
 

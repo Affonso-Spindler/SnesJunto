@@ -52,6 +52,17 @@ class SnesCoreTest {
         assertEquals(esperado, segue())
     }
 
+    /** Na partida online só o host salva; isso não pode mudar o jogo dele. */
+    @Test fun salvarNoMeioNaoMudaOJogo() {
+        fun roda(salva: Boolean): Long {
+            assertTrue(SnesCore.load(rom))
+            val r = Random(7)
+            for (f in 1..3000) { SnesCore.runFrame(r.nextInt(0x1000), 0); if (salva && f % 97 == 0) SnesCore.saveState() }
+            return SnesCore.stateHash().also { SnesCore.unload() }
+        }
+        assertEquals(roda(false), roda(true))
+    }
+
     @Test fun controle2AlteraEstado() {
         fun roda(p2: Int): Long {
             assertTrue(SnesCore.load(rom))

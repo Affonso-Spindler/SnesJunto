@@ -62,7 +62,7 @@ fun SettingsScreen(vm: AppViewModel) {
                     modifier = Modifier.clickable { selected = p.model },
                 )
             }
-            item { HorizontalDivider(); Text("Sozinho, L2 salva e R2 carrega o último save, perguntando antes. Online, L2 manda um emoji amigável e R2, uma provocação.", Modifier.padding(16.dp, 16.dp, 16.dp, 0.dp)); Text("Toque em um botão do SNES e aperte o botão desejado no controle.", Modifier.padding(16.dp)) }
+            item { HorizontalDivider(); Text("Sozinho, L2 salva e R2 carrega o último save, perguntando antes. Online, um toque em L2 manda um emoji amigável e em R2, uma provocação; quem convidou pode segurar L2 para salvar e R2 para carregar.", Modifier.padding(16.dp, 16.dp, 16.dp, 0.dp)); Text("Toque em um botão do SNES e aperte o botão desejado no controle.", Modifier.padding(16.dp)) }
             items(Buttons.NAMES.entries.toList(), key = { it.key }) { (button, name) ->
                 val key = mapping.entries.firstOrNull { it.value == button }?.key
                 ListItem(

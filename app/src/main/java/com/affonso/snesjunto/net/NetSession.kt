@@ -81,6 +81,17 @@ class NetSession(
         }
     }
 
+    /**
+     * Host: volta a um save e leva o amigo junto, pelo mesmo caminho de uma divergência. Só com a
+     * partida sincronizada (pausada ou não); [done] diz se carregou.
+     */
+    fun loadState(saved: ByteArray, done: (Boolean) -> Unit) = core.post {
+        if (finished || !isHost || !playing) return@post done(false)
+        val ok = core.load(saved)
+        sendState(delay) // mesmo se falhou: garante os dois no mesmo ponto
+        done(ok)
+    }
+
     /** Não passa pelo jogo, então não afeta a sincronia. */
     fun sendEmoji(emoji: String) = core.post {
         val now = clock()

@@ -14,7 +14,9 @@ import com.affonso.snesjunto.core.GameSession
 import com.affonso.snesjunto.core.SaveStore
 import com.affonso.snesjunto.core.SnesCore
 import com.affonso.snesjunto.input.Gamepads
+import com.affonso.snesjunto.input.LongPress
 import com.affonso.snesjunto.input.Shortcut
+import com.affonso.snesjunto.input.TriggerEvent
 import com.affonso.snesjunto.library.Game
 import com.affonso.snesjunto.library.GameLibrary
 import com.affonso.snesjunto.net.Emojis
@@ -67,10 +69,12 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     /** Emojis da partida online na tela agora: o meu e o do amigo. */
     var myEmoji by mutableStateOf<String?>(null); private set
     var friendEmoji by mutableStateOf<String?>(null); private set
-    /** Pergunta antes de o atalho R2 carregar o save rápido. */
+    /** Pergunta antes de carregar o save rápido. */
     var confirmLoad by mutableStateOf(false); private set
     /** Situação da partida online, ou `null` no modo solo. */
     var netState by mutableStateOf<NetState?>(null); private set
+    /** Quem convidou manda nos saves da partida online. */
+    var isHost by mutableStateOf(false); private set
     var endNotice by mutableStateOf<EndNotice?>(null); private set
     var session: GameSession? = null; private set
 
@@ -82,11 +86,12 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     private var myEmojiJob: Job? = null
     private var friendEmojiJob: Job? = null
     private var lastPicked: String? = null
+    private val holds = LongPress(viewModelScope, ::sendEmoji, ::onlineSave)
     private var visible = true
 
     init {
         gamepads.onShortcut = ::onShortcut
-        gamepads.onDisconnected = { if (screen == Screen.Playing && net == null) openMenu() }
+        gamepads.onDisconnected = { holds.clear(); if (screen == Screen.Playing && net == null) openMenu() }
         refresh()
     }
 
@@ -175,7 +180,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         n.onState = { state -> viewModelScope.launch { onNetState(n, s, state, isHost) } }
         n.onEmoji = { emoji, mine -> viewModelScope.launch { if (net === n) showEmoji(emoji, mine) } }
         s.attach(n)
-        net = n; link = l; netState = NetState.Connecting
+        net = n; link = l; netState = NetState.Connecting; this.isHost = isHost
         onlineJobs = viewModelScope.launch(Dispatchers.Default) { while (isActive) { s.post(n::tick); delay(50) } }
         l.start()
     }
@@ -200,7 +205,8 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         onlineJobs?.cancel()
         link?.close()
         net = null; link = null; netState = null
-        menuOpen = false
+        menuOpen = false; confirmLoad = false
+        holds.clear()
         session?.run { pause(); detach() }
     }
 
@@ -216,18 +222,35 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     /** Se os botões do controle vão para o jogo, e não para um menu ou aviso. */
     val inGame get() = screen == Screen.Playing && !menuOpen && !confirmLoad && message == null && endNotice == null
 
-    private fun onShortcut(shortcut: Shortcut) {
+    /** Sozinho, L2 salva e R2 carrega ao apertar. Online, um toque manda emoji e segurar salva ou carrega. */
+    private fun onShortcut(event: TriggerEvent) {
+        if (net != null) return if (!event.down) holds.release(event.shortcut) else if (inGame) holds.press(event.shortcut) else Unit
+        if (event.down && inGame) saveOrLoad(event.shortcut)
+    }
+
+    private fun sendEmoji(shortcut: Shortcut) {
         if (!inGame) return
-        net?.let { n ->
-            // Na partida online um save tiraria os dois de sincronia; os botões viram emojis.
-            val emoji = Emojis.pick(if (shortcut == Shortcut.SAVE) Emojis.FRIENDLY else Emojis.TEASE, lastPicked)
-            lastPicked = emoji
-            return n.sendEmoji(emoji)
-        }
+        val emoji = Emojis.pick(if (shortcut == Shortcut.SAVE) Emojis.FRIENDLY else Emojis.TEASE, lastPicked)
+        lastPicked = emoji
+        net?.sendEmoji(emoji)
+    }
+
+    private fun onlineSave(shortcut: Shortcut) {
+        if (inGame) if (isHost) saveOrLoad(shortcut) else toast("Só quem convidou pode salvar e carregar.")
+    }
+
+    private fun saveOrLoad(shortcut: Shortcut) {
         when (shortcut) {
             Shortcut.SAVE -> toastSave()
-            Shortcut.LOAD -> if (session?.hasQuickSave() == true) { confirmLoad = true; session?.pause() } else toast("Este jogo ainda não tem save rápido.")
+            Shortcut.LOAD -> if (session?.hasQuickSave() == true) askLoad() else toast("Este jogo ainda não tem save rápido.")
         }
+    }
+
+    /** Também usado pelo menu na partida online, onde carregar muda o jogo dos dois. */
+    fun askLoad() {
+        menuOpen = false
+        confirmLoad = true
+        net?.pause() ?: session?.pause()
     }
 
     private fun showEmoji(emoji: String, mine: Boolean) {
@@ -262,7 +285,14 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
 
     fun quickSave() { toastSave(); closeMenu() }
     private fun toastSave() = toast(if (session?.quickSave() == true) "Jogo salvo." else "Não foi possível salvar.")
-    fun quickLoad() { if (session?.quickLoad() != true) toast("Não foi possível carregar."); closeMenu() }
+    fun quickLoad() {
+        val n = net
+        if (n == null) { if (session?.quickLoad() != true) toast("Não foi possível carregar.") }
+        else session?.readQuick()?.let { saved ->
+            n.loadState(saved) { ok -> if (!ok) viewModelScope.launch { toast("Não foi possível carregar.") } }
+        }
+        closeMenu()
+    }
     private fun toast(text: String) {
         noticeJob?.cancel()
         noticeJob = viewModelScope.launch { notice = text; delay(1800); notice = null }
@@ -270,6 +300,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
 
     /** Sai do jogo, do convite ou da tela de código. */
     fun leaveGame() {
+        holds.clear()
         val n = net; val l = link
         net = null; link = null; netState = null
         onlineJobs?.cancel()
@@ -297,7 +328,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     fun onVisible(isVisible: Boolean) {
         visible = isVisible
         if (!isVisible) {
-            gamepads.reset()
+            gamepads.reset(); holds.clear()
             if (screen == Screen.Playing) { net?.pause() ?: session?.pause(); session?.flush() }
         } else if (screen == Screen.Playing) {
             if (inGame) net?.resume() ?: session?.resume()

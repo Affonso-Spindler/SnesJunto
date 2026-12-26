@@ -21,8 +21,8 @@ class Gamepads(context: Context) : InputManager.InputDeviceListener {
     val mapper = GamepadMapper()
     private val triggers = Triggers()
 
-    /** L2/R2 apertados. Se a pessoa usou a tecla para um botão do SNES, vale o botão. */
-    var onShortcut: (Shortcut) -> Unit = {}
+    /** L2/R2 apertados ou soltos. Se a pessoa usou a tecla para um botão do SNES, vale o botão. */
+    var onShortcut: (TriggerEvent) -> Unit = {}
 
     /** Chamado quando um controle some; o jogo solo usa isso para pausar. */
     var onDisconnected: () -> Unit = {}
@@ -55,10 +55,10 @@ class Gamepads(context: Context) : InputManager.InputDeviceListener {
         ))
     }
 
-    private fun fire(deviceId: Int, shortcuts: List<Shortcut>) {
-        if (shortcuts.isEmpty()) return
+    private fun fire(deviceId: Int, events: List<TriggerEvent>) {
+        if (events.isEmpty()) return
         val mapping = _connected.value.firstOrNull { it.deviceId == deviceId }?.let(::mappingFor).orEmpty()
-        shortcuts.filter { it.keyCode !in mapping }.forEach(onShortcut)
+        events.filter { it.shortcut.keyCode !in mapping }.forEach(onShortcut)
     }
 
     /** Solta tudo, inclusive L2/R2; usar quando o app perde os eventos. */

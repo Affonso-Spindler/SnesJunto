@@ -228,6 +228,45 @@ class NetSessionTest {
         assertTrue(h.emojis.isEmpty())
     }
 
+    @Test fun hostCarregaUmSaveEOsDoisVoltam() {
+        val (h, g) = partida()
+        val salvo = h.core.save(); val valor = h.core.valor
+        roda(5000, h, g)
+        var deu: Boolean? = null
+        h.s.pause(); roda(500, h, g)
+        h.s.loadState(salvo) { deu = it }
+        assertEquals(true, deu); assertEquals(valor, h.core.valor)
+        h.s.resume()
+        roda(200, h, g) // tempo de o estado chegar ao convidado
+        assertEquals(2, g.core.carregados.size)
+        roda(2000, h, g)
+        assertEquals(NetState.Playing, h.estado); assertEquals(NetState.Playing, g.estado)
+        iguais(h, g)
+        roda(8000, h, g)
+        assertEquals("sem nova divergência", 2, g.core.carregados.size)
+    }
+
+    @Test fun carregarComOAmigoPausadoContinuaPausado() {
+        val (h, g) = partida()
+        val salvo = h.core.save()
+        g.s.pause(); roda(500, h, g)
+        h.s.loadState(salvo) {}; roda(1000, h, g)
+        assertEquals(NetState.Paused(byMe = false), h.estado)
+        g.s.resume(); roda(1000, h, g)
+        assertEquals(NetState.Playing, h.estado)
+        iguais(h, g)
+    }
+
+    @Test fun soOHostConectadoCarrega() {
+        val (h, g) = partida()
+        val salvo = h.core.save()
+        val respostas = ArrayList<Boolean>()
+        g.s.loadState(salvo) { respostas.add(it) }
+        desliga(h, g); h.s.loadState(salvo) { respostas.add(it) }
+        assertEquals(listOf(false, false), respostas)
+        assertEquals(1, h.core.carregados.size); assertEquals(1, g.core.carregados.size)
+    }
+
     @Test fun lixoNaRedeNaoDerruba() {
         val (h, g) = partida()
         repeat(300) { h.link.onMessage(sorte.nextBytes(sorte.nextInt(60))) }

@@ -125,10 +125,10 @@ private fun GameMenu(vm: AppViewModel) {
             Column(Modifier.padding(20.dp), Arrangement.spacedBy(8.dp)) {
                 Text("Pausado", style = MaterialTheme.typography.titleLarge)
                 Button(vm::closeMenu, Modifier.fillMaxWidth()) { Text("Continuar") }
-                if (vm.netState == null) {
+                if (vm.netState == null || vm.isHost) {
                     OutlinedButton(vm::quickSave, Modifier.fillMaxWidth()) { Text("Salvar agora") }
-                    OutlinedButton(vm::quickLoad, Modifier.fillMaxWidth(), enabled = canLoad) { Text("Carregar") }
-                }
+                    OutlinedButton({ if (vm.netState == null) vm.quickLoad() else vm.askLoad() }, Modifier.fillMaxWidth(), enabled = canLoad) { Text("Carregar") }
+                } else Text("Só quem convidou pode salvar e carregar.", style = MaterialTheme.typography.bodySmall)
                 TextButton(vm::leaveGame, Modifier.fillMaxWidth()) { Text(if (vm.netState == null) "Sair do jogo" else "Sair da partida") }
             }
         }
@@ -142,7 +142,7 @@ private fun ConfirmLoad(vm: AppViewModel) {
         Card(Modifier.width(320.dp)) {
             Column(Modifier.padding(20.dp), Arrangement.spacedBy(8.dp)) {
                 Text("Carregar o último save?", style = MaterialTheme.typography.titleLarge)
-                Text("O que você jogou depois dele será perdido.")
+                Text(if (vm.netState == null) "O que você jogou depois dele será perdido." else "Você e seu amigo voltam juntos para o save. O que jogaram depois dele será perdido.")
                 Button({ vm.answerLoad(true) }, Modifier.fillMaxWidth()) { Text("Carregar (A)") }
                 OutlinedButton({ vm.answerLoad(false) }, Modifier.fillMaxWidth()) { Text("Cancelar (B)") }
             }

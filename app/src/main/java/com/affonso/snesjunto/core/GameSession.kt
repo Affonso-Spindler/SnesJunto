@@ -53,7 +53,8 @@ class GameSession(private val store: SaveStore, private val readPad: () -> Int) 
     fun quickSave(): Boolean = loop.onCoreThread {
         try { store.writeQuick(id, SnesCore.saveState()); true } catch (_: IOException) { false }
     }
-    fun quickLoad(): Boolean = store.readQuick(id)?.let { s -> loop.onCoreThread { SnesCore.loadState(s) } } ?: false
+    fun readQuick(): ByteArray? = store.readQuick(id)
+    fun quickLoad(): Boolean = readQuick()?.let { s -> loop.onCoreThread { SnesCore.loadState(s) } } ?: false
 
     fun close() {
         loop.pause()
