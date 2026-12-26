@@ -1,6 +1,9 @@
 import { DurableObject } from "cloudflare:workers";
 import { linkPage } from "./link.ts";
-import { IDLE_MS, isExpired, join, newCode, newRoom, normalizeCode, relayable, roleOf, type Role, type Room } from "./room.ts";
+import {
+  IDLE_MS, isExpired, join, newCode, newRoom, normalizeCode, readRoom, release, roleOf, routeMessage, slotOf,
+  type Capacity, type Role, type Room, type Slot,
+} from "./room.ts";
 
 interface Env {
   ROOMS: DurableObjectNamespace<RoomObject>;
@@ -14,28 +17,31 @@ const status = (code: number) => new Response(null, { status: code });
 const bearer = (request: Request) => request.headers.get("Authorization")?.match(/^Bearer (\w+)$/)?.[1] ?? null;
 
 export class RoomObject extends DurableObject<Env> {
-  private room = () => this.ctx.storage.get<Room>("room");
+  private async room(): Promise<Room | undefined> {
+    const stored = await this.ctx.storage.get("room");
+    return stored ? readRoom(stored) : undefined;
+  }
 
   private async save(room: Room) {
     await this.ctx.storage.put("room", room);
     await this.ctx.storage.setAlarm(room.lastUsed + IDLE_MS);
   }
 
-  async create(): Promise<string | null> {
+  async create(capacity: Capacity): Promise<string | null> {
     const old = await this.room();
     if (old && !isExpired(old, Date.now())) return null;
-    const room = newRoom(Date.now());
+    const room = newRoom(Date.now(), capacity);
     await this.save(room);
     return room.hostToken;
   }
 
-  async join(): Promise<{ token: string } | { error: "missing" | "full" }> {
+  async join(token?: string): Promise<{ token: string; slot: Slot; players: Capacity } | { error: "missing" | "full" }> {
     const room = await this.room();
     if (!room) return { error: "missing" };
-    const result = join(room, Date.now());
+    const result = join(room, Date.now(), token);
     if ("error" in result) return result;
     await this.save(result.room);
-    return { token: result.token };
+    return { token: result.token, slot: result.slot, players: room.capacity };
   }
 
   async authorize(token: string | null): Promise<Role | null> {
@@ -47,35 +53,49 @@ export class RoomObject extends DurableObject<Env> {
     const role = await this.authorize(bearer(request));
     if (!role) return status(401);
     if (request.headers.get("Upgrade") !== "websocket") return status(426);
+    // Também cobre o app reaberto com o WebSocket velho ainda pendurado.
     for (const old of this.ctx.getWebSockets(role)) old.close(4000, "substituído");
     const [client, server] = Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(server, [role]);
     this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
-    const others = this.others(role);
-    others.forEach((ws) => ws.send(JSON.stringify({ type: "peer", online: true })));
-    if (others.length) server.send(JSON.stringify({ type: "peer", online: true }));
+    for (const other of this.others(role)) {
+      other.send(this.peer(this.roleOf(other), role, true));
+      server.send(this.peer(role, this.roleOf(other), true));
+    }
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  private others = (role: Role) =>
-    this.ctx.getWebSockets(role === "host" ? "guest" : "host").filter((ws) => ws.readyState === WebSocket.OPEN);
+  private roleOf = (ws: WebSocket) => this.ctx.getTags(ws)[0] as Role;
+
+  private open = (tag?: string) => this.ctx.getWebSockets(tag).filter((ws) => ws.readyState === WebSocket.OPEN);
+
+  /** O host fala com todos os convidados; cada convidado, só com o host. */
+  private others = (role: Role) => (role === "host" ? this.open().filter((ws) => this.roleOf(ws) !== "host") : this.open("host"));
+
+  /** Para o host, diz de qual vaga se trata. Para o convidado, o par é sempre o host. */
+  private peer = (to: Role, about: Role, online: boolean) =>
+    JSON.stringify(to === "host" ? { type: "peer", online, slot: slotOf(about) } : { type: "peer", online });
 
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer) {
-    if (typeof message !== "string" || !relayable(message)) return ws.close(1008, "mensagem recusada");
-    this.others(this.ctx.getTags(ws)[0] as Role).forEach((other) => other.send(message));
+    const room = await this.room();
+    const action = room && typeof message === "string" ? routeMessage(room, this.roleOf(ws), message) : null;
+    if (!room || !action) return ws.close(1008, "mensagem recusada");
+    if ("relay" in action) return this.open(action.to).forEach((other) => other.send(action.relay));
+    await this.save(release(room, action.release));
+    for (const guest of this.ctx.getWebSockets(`g${action.release}`)) guest.close(4001, "vaga liberada");
   }
 
   async webSocketClose(ws: WebSocket) {
-    const role = this.ctx.getTags(ws)[0] as Role;
+    const role = this.roleOf(ws);
     // Uma conexão substituída não significa que o jogador saiu.
-    if (this.ctx.getWebSockets(role).some((other) => other !== ws && other.readyState === WebSocket.OPEN)) return;
-    this.others(role).forEach((other) => other.send(JSON.stringify({ type: "peer", online: false })));
+    if (this.open(role).some((other) => other !== ws)) return;
+    this.others(role).forEach((other) => other.send(this.peer(this.roleOf(other), role, false)));
   }
 
   async alarm() {
     const room = await this.room();
     if (!room) return;
-    // Enquanto houver alguém conectado, a sala continua reservada aos dois.
+    // Enquanto houver alguém conectado, a sala continua reservada a todos.
     if (this.ctx.getWebSockets().some((ws) => ws.readyState === WebSocket.OPEN)) return this.save({ ...room, lastUsed: Date.now() });
     if (isExpired(room, Date.now())) await this.ctx.storage.deleteAll();
     else await this.ctx.storage.setAlarm(room.lastUsed + IDLE_MS);
@@ -98,6 +118,18 @@ async function iceServers(env: Env): Promise<unknown> {
   return STUN; // sem TURN ainda dá para conectar direto
 }
 
+/** Corpo JSON opcional: vazio vira `{}`; inválido vira `null`. */
+async function body(request: Request): Promise<Record<string, unknown> | null> {
+  const text = await request.text();
+  if (!text.trim()) return {};
+  try {
+    const value = JSON.parse(text);
+    return value && typeof value === "object" && !Array.isArray(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const { pathname, origin } = new URL(request.url);
@@ -112,9 +144,12 @@ export default {
       if (!(await env.LIMITER.limit({ key })).success) return status(429);
     }
     if (route === "POST create") {
+      const input = await body(request);
+      const players = input?.players ?? 2; // apps 1.x não mandam corpo
+      if (!input || (players !== 2 && players !== 4)) return status(400);
       for (let i = 0; i < 5; i++) {
         const code = newCode();
-        const token = await env.ROOMS.getByName(code).create();
+        const token = await env.ROOMS.getByName(code).create(players);
         if (token) return Response.json({ code, token }, { status: 201 });
       }
       return status(503);
@@ -124,7 +159,10 @@ export default {
     if (!code || parts.length !== 3) return status(404);
     const room = env.ROOMS.getByName(code);
     if (route === "POST join") {
-      const result = await room.join();
+      const input = await body(request);
+      const token = input?.token;
+      if (!input || (token !== undefined && typeof token !== "string")) return status(400);
+      const result = await room.join(token);
       return "error" in result ? status(result.error === "full" ? 409 : 404) : Response.json(result);
     }
     if (route === "GET ws") return room.fetch(request);
