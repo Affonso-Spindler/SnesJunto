@@ -56,11 +56,19 @@ fun LibraryScreen(vm: AppViewModel) {
     }
 
     chosen?.let { game ->
+        // "Chamar amigos" pergunta antes quantos vão jogar: o multitap só é ligado na sala de "até 4".
+        var friends by remember(game) { mutableStateOf(false) }
         ModalBottomSheet(onDismissRequest = { chosen = null }) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 32.dp), Arrangement.spacedBy(12.dp)) {
                 Text(game.name, style = MaterialTheme.typography.titleLarge)
-                Button({ chosen = null; vm.playAlone(game) }, Modifier.fillMaxWidth()) { Text("Jogar sozinho") }
-                OutlinedButton({ chosen = null; vm.invite(game) }, Modifier.fillMaxWidth()) { Text("Chamar amigo") }
+                if (!friends) {
+                    Button({ chosen = null; vm.playAlone(game) }, Modifier.fillMaxWidth()) { Text("Jogar sozinho") }
+                    OutlinedButton({ friends = true }, Modifier.fillMaxWidth()) { Text("Chamar amigos") }
+                } else {
+                    Button({ chosen = null; vm.invite(game, players = 2) }, Modifier.fillMaxWidth()) { Text("2 jogadores") }
+                    OutlinedButton({ chosen = null; vm.invite(game, players = 4) }, Modifier.fillMaxWidth()) { Text("Até 4 (multitap)") }
+                    Text("Use 4 só em jogos com suporte a multitap.", style = MaterialTheme.typography.bodySmall)
+                }
             }
         }
     }

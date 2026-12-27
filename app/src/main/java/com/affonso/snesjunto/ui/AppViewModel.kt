@@ -20,10 +20,15 @@ import com.affonso.snesjunto.input.TriggerEvent
 import com.affonso.snesjunto.library.Game
 import com.affonso.snesjunto.library.GameLibrary
 import com.affonso.snesjunto.net.Emojis
+import com.affonso.snesjunto.net.GuestHub
+import com.affonso.snesjunto.net.Hub
 import com.affonso.snesjunto.net.InviteException
+import com.affonso.snesjunto.net.Msg
+import com.affonso.snesjunto.net.NetEvent
 import com.affonso.snesjunto.net.NetSession
 import com.affonso.snesjunto.net.NetState
-import com.affonso.snesjunto.net.PeerLink
+import com.affonso.snesjunto.net.PeerHub
+import com.affonso.snesjunto.net.SavedTickets
 import com.affonso.snesjunto.net.SignalingClient
 import com.affonso.snesjunto.net.Ticket
 import com.affonso.snesjunto.net.Versions
@@ -36,7 +41,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /** Mudar quando o formato das mensagens da partida mudar. */
-private const val PROTOCOL = 1
+private const val PROTOCOL = 2
 
 sealed interface Screen {
     data object Library : Screen
@@ -55,7 +60,9 @@ data class EndNotice(val text: String, val canContinue: Boolean)
 class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     private val library = GameLibrary(app)
     private val store = SaveStore(File(app.filesDir, "saves"))
-    private val signaling = BuildConfig.SERVER_URL.takeIf { it.isNotEmpty() }?.let(::SignalingClient)
+    /** Ticket do convidado, para voltar à mesma vaga ao entrar de novo com o mesmo código. */
+    private val saved = SavedTickets.of(app)
+    private val signaling = BuildConfig.SERVER_URL.takeIf { it.isNotEmpty() }?.let { SignalingClient(it, saved) }
     val gamepads = Gamepads(app)
 
     var screen by mutableStateOf<Screen>(Screen.Library); private set
@@ -66,24 +73,33 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     var menuOpen by mutableStateOf(false); private set
     /** Aviso curto sobre o jogo, sem interromper. */
     var notice by mutableStateOf<String?>(null); private set
-    /** Emojis da partida online na tela agora: o meu e o do amigo. */
+    /** Emojis da partida online na tela agora: o meu e o do último amigo que mandou ([friendEmojiFrom], índice do controle). */
     var myEmoji by mutableStateOf<String?>(null); private set
     var friendEmoji by mutableStateOf<String?>(null); private set
+    var friendEmojiFrom by mutableStateOf(0); private set
     /** Pergunta antes de carregar o save rápido. */
     var confirmLoad by mutableStateOf(false); private set
     /** Situação da partida online, ou `null` no modo solo. */
     var netState by mutableStateOf<NetState?>(null); private set
     /** Quem convidou manda nos saves da partida online. */
     var isHost by mutableStateOf(false); private set
+    /** Capacidade da sala online (2 ou 4); 0 no modo solo. */
+    var onlinePlayers by mutableStateOf(0); private set
+    /** Meu controle na partida online, como índice: 0 = host (controle 1); convidado, a vaga (controle vaga + 1). */
+    var myPlayer by mutableStateOf(0); private set
+    /** Sala de espera da sala de "até 4": quem já entrou, pelo último [NetState.Lobby] (índices, inclui o host). */
+    var lobbyPlayers by mutableStateOf(emptySet<Int>()); private set
     var endNotice by mutableStateOf<EndNotice?>(null); private set
     var session: GameSession? = null; private set
     /** Código de um link tocado, à espera de o app poder entrar na partida. */
     var pendingInvite by mutableStateOf<String?>(null); private set
     /** Código da partida ou do convite atual. */
     private var onlineCode: String? = null
+    /** Nome do jogo da partida online, para os avisos do host. */
+    private var onlineGame = ""
 
     private var net: NetSession? = null
-    private var link: PeerLink? = null
+    private var hub: Hub? = null
     private var onlineJobs: Job? = null
     private var scanJob: Job? = null
     private var noticeJob: Job? = null
@@ -114,10 +130,10 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     private fun readPad() = gamepads.mapper.sample()
 
     /** Abre a ROM em uma sessão nova; mostra o aviso e devolve `null` se não der. */
-    private suspend fun openGame(game: Game): Pair<GameSession, String>? {
+    private suspend fun openGame(game: Game, multitap: Boolean = false): Pair<GameSession, String>? {
         val (rom, id) = library.load(game) ?: run { message = "Este arquivo não abriu."; return null }
         val s = GameSession(store, ::readPad)
-        if (withContext(Dispatchers.Default) { s.open(id, rom) }) return s to id
+        if (withContext(Dispatchers.Default) { s.open(id, rom, multitap = multitap) }) return s to id
         s.close()
         message = "Este arquivo não abriu."
         return null
@@ -130,12 +146,15 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         if (visible) opened.resume()
     }
 
-    fun invite(game: Game) = whenIdle {
+    /** [players]: 2 (sem multitap, como sempre) ou 4 (multitap na porta 2, ligado antes do primeiro quadro). */
+    fun invite(game: Game, players: Int = 2) = whenIdle {
+        require(players == 2 || players == 4)
         val server = signaling ?: run { message = OFFLINE_BUILD; return@whenIdle }
-        val (opened, id) = openGame(game) ?: return@whenIdle
+        val (opened, id) = openGame(game, multitap = players == 4) ?: return@whenIdle
         try {
-            val ticket = server.create()
+            val ticket = server.create(players)
             session = opened
+            onlineGame = game.name
             startOnline(server, ticket, opened, isHost = true) { it.setGame(id, game.name) }
             screen = Screen.Invite(ticket.code, game.name)
         } catch (e: InviteException) {
@@ -179,11 +198,11 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         screen = Screen.Join(connecting = true)
         onlineCode = code // tocar no link de novo não entra duas vezes
         try {
-            val ticket = server.join(code)
+            val ticket = server.join(code) // manda o token guardado deste código e guarda o ticket recebido
             if (screen !is Screen.Join) return@whenIdle // cancelou enquanto conectava
             val s = GameSession(store, ::readPad).also { session = it }
             startOnline(server, ticket, s, isHost = false) { n ->
-                n.prepareGame = { id, name, done -> viewModelScope.launch { done(prepareGuest(s, n, id, name)) } }
+                n.prepareGame = { id, name, done -> viewModelScope.launch { done(prepareGuest(s, n, id, name, ticket.players == 4)) } }
             }
         } catch (e: InviteException) {
             session?.close(); session = null; onlineCode = null
@@ -191,10 +210,11 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private suspend fun prepareGuest(s: GameSession, n: NetSession, id: String, name: String): Boolean {
+    /** O multitap segue a capacidade da sala, igual ao host, e é ligado antes do primeiro quadro. */
+    private suspend fun prepareGuest(s: GameSession, n: NetSession, id: String, name: String, multitap: Boolean): Boolean {
         val (rom, found) = library.findById(id, name)?.let { library.load(it) } ?: return false
         if (found != id || session !== s) return false
-        val ok = withContext(Dispatchers.Default) { s.open(id, rom, keepSaves = false) }
+        val ok = withContext(Dispatchers.Default) { s.open(id, rom, keepSaves = false, multitap = multitap) }
         if (ok) { n.fps = s.fps(); n.setGame(id, name) }
         return ok
     }
@@ -203,20 +223,34 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         onlineCode = ticket.code
         val ice = server.iceServers(ticket)
         if (session !== s) return // cancelou enquanto conectava
-        val l = PeerLink(app, server.open(ticket), ice, isHost)
-        val n = NetSession(l, s, isHost, Versions(PROTOCOL, SnesCore.coreVersion()), if (isHost) s.fps() else 60.0, ::readPad, SystemClock::elapsedRealtime)
+        val signals = server.open(ticket)
+        val h: Hub = if (isHost) PeerHub(app, signals, ice) else GuestHub(app, signals, ice)
+        val n = NetSession(
+            h, s, ticket.slot, ticket.players, Versions(PROTOCOL, SnesCore.coreVersion()), if (isHost) s.fps() else 60.0,
+            ::readPad, SystemClock::elapsedRealtime, release = signals::release,
+        )
         setup(n)
         n.onState = { state -> viewModelScope.launch { onNetState(n, s, state, isHost) } }
-        n.onEmoji = { emoji, mine -> viewModelScope.launch { if (net === n) showEmoji(emoji, mine) } }
+        n.onEvent = { e -> viewModelScope.launch { if (net === n) onNetEvent(e) } }
         s.attach(n)
-        net = n; link = l; netState = NetState.Connecting; this.isHost = isHost
-        onlineJobs = viewModelScope.launch(Dispatchers.Default) { while (isActive) { s.post(n::tick); delay(50) } }
-        l.start()
+        net = n; hub = h; netState = n.state; this.isHost = isHost; onlinePlayers = ticket.players; myPlayer = ticket.slot
+        lobbyPlayers = (n.state as? NetState.Lobby)?.players ?: emptySet()
+        onlineJobs = viewModelScope.launch(Dispatchers.Default) {
+            // Convidado: o ticket guardado continua em uso enquanto a partida dura.
+            if (!isHost) launch { while (isActive) { saved.touch(ticket.code); delay(TOUCH_EVERY_MS) } }
+            while (isActive) { s.post(n::tick); delay(50) }
+        }
+        h.start()
     }
 
     private fun onNetState(n: NetSession, s: GameSession, state: NetState, isHost: Boolean) {
         if (net !== n) return // aviso atrasado de uma partida já encerrada
+        // Fim normal: entrar de novo é como convidado novo. Fim pela queda da minha conexão guarda o ticket para a volta.
+        val dropped = !isHost && state is NetState.Ended && (netState as? NetState.Reconnecting)?.players?.contains(myPlayer) == true
+        if (!isHost && state is NetState.Ended && !dropped) saved.forget()
+        val code = onlineCode
         netState = state
+        if (state is NetState.Lobby) lobbyPlayers = state.players
         Log.i("SnesJunto", "partida: $state, atraso ${n.delay}, quadro ${s.frame}")
         when (state) {
             NetState.Playing, is NetState.Paused -> if (screen != Screen.Playing) {
@@ -225,19 +259,49 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                 if (!visible) n.pause()
             }
             is NetState.Failed -> { val end = screen == Screen.Playing; stopOnline(); if (end) endNotice = EndNotice(state.message, isHost) else { closeSession(); message = state.message } }
-            is NetState.Ended -> { stopOnline(); if (screen == Screen.Playing) endNotice = EndNotice(state.message, isHost) else { closeSession(); message = state.message } }
+            is NetState.Ended -> {
+                val text = if (dropped && code != null) "A conexão caiu. Para voltar, entre de novo com o código ${code.chunked(3).joinToString(" ")}." else state.message
+                stopOnline()
+                if (screen == Screen.Playing) endNotice = EndNotice(text, isHost) else { closeSession(); message = text }
+            }
             else -> Unit
         }
     }
 
+    /** O host segue sozinho com o multitap como estava; ele só volta ao normal quando o jogo for aberto de novo. */
     private fun stopOnline() {
         onlineJobs?.cancel()
-        link?.close()
-        net = null; link = null; netState = null; onlineCode = null
+        hub?.close()
+        net = null; hub = null; netState = null; onlineCode = null; onlinePlayers = 0; myPlayer = 0; lobbyPlayers = emptySet()
         menuOpen = false; confirmLoad = false
         holds.clear()
         session?.run { pause(); detach() }
     }
+
+    /**
+     * Avisos da partida. Na sala de 2, só os emojis, como antes. Entradas, voltas e saídas só aparecem com o jogo na
+     * tela; na sala de espera, as vagas já mostram quem está.
+     */
+    private fun onNetEvent(e: NetEvent) {
+        if (e is NetEvent.Emoji) return showEmoji(e.text, e.from, e.mine)
+        if (onlinePlayers <= 2) return
+        val playing = screen == Screen.Playing
+        when (e) {
+            is NetEvent.Joined -> if (playing) announce("O controle ${e.player + 1} entrou.")
+            is NetEvent.Returned -> if (playing) announce("O controle ${e.player + 1} voltou.")
+            is NetEvent.Absent -> announce("O controle ${e.player + 1} não voltou. O jogo segue sem ele até ele entrar de novo.")
+            is NetEvent.Left -> if (playing) announce("O controle ${e.player + 1} saiu. O jogo segue sem ele.")
+            is NetEvent.Refused -> announce(when (e.reason) {
+                Msg.REJECT_VERSION -> "Atualizem todos para a mesma versão."
+                Msg.REJECT_GAME -> "O controle ${e.player + 1} precisa do mesmo arquivo de: $onlineGame"
+                else -> "O controle ${e.player + 1} não pôde jogar."
+            })
+            is NetEvent.Emoji -> Unit
+        }
+    }
+
+    /** Host, sala de "até 4": começa a partida com quem já entrou. */
+    fun startMatch() { net?.start() }
 
     fun continueAlone() { endNotice = null; gamepads.mapper.releaseAll(); if (visible) session?.resume() }
 
@@ -282,13 +346,13 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         net?.pause() ?: session?.pause()
     }
 
-    private fun showEmoji(emoji: String, mine: Boolean) {
+    private fun showEmoji(emoji: String, from: Int, mine: Boolean) {
         if (mine) {
             myEmojiJob?.cancel()
             myEmojiJob = viewModelScope.launch { myEmoji = emoji; delay(EMOJI_ON_SCREEN_MS); myEmoji = null }
         } else {
             friendEmojiJob?.cancel()
-            friendEmojiJob = viewModelScope.launch { friendEmoji = emoji; delay(EMOJI_ON_SCREEN_MS); friendEmoji = null }
+            friendEmojiJob = viewModelScope.launch { friendEmoji = emoji; friendEmojiFrom = from; delay(EMOJI_ON_SCREEN_MS); friendEmoji = null }
         }
     }
 
@@ -322,21 +386,24 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         }
         closeMenu()
     }
-    private fun toast(text: String) {
+    private fun toast(text: String, ms: Long = 1800) {
         noticeJob?.cancel()
-        noticeJob = viewModelScope.launch { notice = text; delay(1800); notice = null }
+        noticeJob = viewModelScope.launch { notice = text; delay(ms); notice = null }
     }
+    /** Aviso da partida com vários jogadores: mais tempo na tela, para dar de ler. */
+    private fun announce(text: String) = toast(text, ANNOUNCE_MS)
 
     /** Sai do jogo, do convite ou da tela de código. */
     fun leaveGame() {
         holds.clear()
-        val n = net; val l = link
-        net = null; link = null; netState = null; onlineCode = null
+        val n = net; val h = hub
+        if (n != null && !isHost) saved.forget() // saída voluntária do convidado
+        net = null; hub = null; netState = null; onlineCode = null; onlinePlayers = 0; myPlayer = 0; lobbyPlayers = emptySet()
         onlineJobs?.cancel()
         endNotice = null
         n?.leave()
         // Dá tempo de o "saí" chegar ao amigo antes de derrubar a conexão.
-        if (l != null) viewModelScope.launch(Dispatchers.Default + kotlinx.coroutines.NonCancellable) { delay(400); l.close() }
+        if (h != null) viewModelScope.launch(Dispatchers.Default + kotlinx.coroutines.NonCancellable) { delay(400); h.close() }
         closeSession()
     }
 
@@ -365,10 +432,12 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         } else if (screen == Screen.Library && session == null) refresh()
     }
 
-    override fun onCleared() { link?.close(); session?.close(); gamepads.close() }
+    override fun onCleared() { hub?.close(); session?.close(); gamepads.close() }
 
     private companion object {
         const val OFFLINE_BUILD = "Esta versão do app ainda não tem o modo online."
         const val EMOJI_ON_SCREEN_MS = 2500L
+        const val ANNOUNCE_MS = 4000L
+        const val TOUCH_EVERY_MS = 60_000L
     }
 }

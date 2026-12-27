@@ -17,8 +17,9 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 
 /**
- * Conexão WebRTC. O host sempre toma a iniciativa: oferece ao ver o amigo na sala e refaz a oferta
- * quando a conexão cai. Tudo roda em uma thread própria; as respostas do WebRTC são reenviadas a ela.
+ * Conexão WebRTC com um único par. [signal] só leva as mensagens desse par; quem está na sala chega por [peerChanged].
+ * O host sempre toma a iniciativa: oferece ao ver o amigo na sala e refaz a oferta quando a conexão cai.
+ * Tudo roda em uma thread própria; as respostas do WebRTC são reenviadas a ela.
  */
 class PeerLink(
     context: Context,
@@ -30,10 +31,7 @@ class PeerLink(
     @Volatile override var onState: (LinkState) -> Unit = {}
 
     private val worker = Executors.newSingleThreadScheduledExecutor()
-    private val factory by lazy {
-        PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(context.applicationContext).createInitializationOptions())
-        PeerConnectionFactory.builder().createPeerConnectionFactory()
-    }
+    private val factory by lazy { WebRtc.factory(context) }
     private var pc: PeerConnection? = null
     private var generation = 0          // descarta avisos de conexões já substituídas
     @Volatile private var fast: DataChannel? = null
@@ -50,6 +48,13 @@ class PeerLink(
         signal.onText = { text -> run { onSignal(text) } }
         // O convidado só entra com o host na sala; se nada acontecer, avisa.
         if (!isHost) schedule(FIRST_CONNECTION_S) { if (!everConnected) onState(LinkState.Failed) }
+    }
+
+    /** O par entrou ou saiu da sala. O host oferece quando ele entra. */
+    fun peerChanged(online: Boolean) = run {
+        if (closed) return@run
+        peerOnline = online
+        if (online && isHost && !connected) offer()
     }
 
     override fun sendFast(b: ByteArray) = send(fast, b)
@@ -81,7 +86,6 @@ class PeerLink(
         try {
             val m = JSONObject(text)
             when (m.optString("type")) {
-                "peer" -> { peerOnline = m.getBoolean("online"); if (peerOnline && isHost && !connected) offer() }
                 "offer" -> if (!isHost) answer(m.getString("sdp"))
                 "answer" -> if (isHost) pc?.setRemoteDescription(Sdp { remoteIsReady() }, SessionDescription(SessionDescription.Type.ANSWER, m.getString("sdp")))
                 "ice" -> {
@@ -200,5 +204,15 @@ class PeerLink(
         const val MAX_ATTEMPTS = 3
         // Folga para o host voltar do app de mensagens, onde o Android pode congelar o jogo.
         const val FIRST_CONNECTION_S = 180L
+    }
+}
+
+/** Uma só fábrica para todas as conexões do app. */
+internal object WebRtc {
+    private var factory: PeerConnectionFactory? = null
+
+    @Synchronized fun factory(context: Context): PeerConnectionFactory = factory ?: run {
+        PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(context.applicationContext).createInitializationOptions())
+        PeerConnectionFactory.builder().createPeerConnectionFactory().also { factory = it }
     }
 }

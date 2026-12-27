@@ -13,9 +13,12 @@
 
 namespace {
 
+// Definido em libretro.cpp, fora do libretro.h.
+constexpr unsigned kDeviceMultitap = (1 << 8) | RETRO_DEVICE_JOYPAD;
+
 std::vector<uint8_t> g_rom;  // o núcleo pode ler a ROM no lugar: precisa viver até unload
 std::map<std::string, std::string> g_options;
-int16_t g_pads[2];
+int16_t g_pads[5];  // porta libretro 0 = controle 1; 1 a 4 = multitap (o 5 fica sempre em 0)
 std::mutex g_frameLock;  // o quadro é lido pela thread de desenho
 std::vector<uint16_t> g_frame;
 unsigned g_frameWidth = 0, g_frameHeight = 0;
@@ -85,7 +88,7 @@ void onAudioSample(int16_t left, int16_t right) {
 void onPoll() {}
 
 int16_t onInput(unsigned port, unsigned device, unsigned, unsigned id) {
-    if (port > 1 || (device & RETRO_DEVICE_MASK) != RETRO_DEVICE_JOYPAD) return 0;
+    if (port > 4 || (device & RETRO_DEVICE_MASK) != RETRO_DEVICE_JOYPAD) return 0;
     if (id == RETRO_DEVICE_ID_JOYPAD_MASK) return g_pads[port];
     return id < 16 ? (g_pads[port] >> id) & 1 : 0;
 }
@@ -94,7 +97,7 @@ void shutdown() {
     if (g_loaded) retro_unload_game();
     if (g_initialized) retro_deinit();
     g_loaded = g_initialized = false;
-    g_pads[0] = g_pads[1] = 0;
+    std::fill(std::begin(g_pads), std::end(g_pads), 0);
     g_rom.clear();
 }
 
@@ -151,11 +154,20 @@ FN(jboolean, load)(JNIEnv* env, jobject, jbyteArray rom) {
 
 FN(void, unload)(JNIEnv*, jobject) { shutdown(); }
 
-FN(void, runFrame)(JNIEnv*, jobject, jint p1, jint p2) {
+FN(void, runFrame)(JNIEnv*, jobject, jint p1, jint p2, jint p3, jint p4) {
     if (!g_loaded) return;
     g_pads[0] = (int16_t) p1;
     g_pads[1] = (int16_t) p2;
+    g_pads[2] = (int16_t) p3;
+    g_pads[3] = (int16_t) p4;
+    g_pads[4] = 0;
     retro_run();
+}
+
+// Com o multitap na porta 2, o núcleo lê as portas libretro 1 a 4; sem ele, só a 1.
+FN(void, setMultitap)(JNIEnv*, jobject, jboolean on) {
+    if (!g_loaded) return;
+    retro_set_controller_port_device(1, on ? kDeviceMultitap : RETRO_DEVICE_JOYPAD);
 }
 
 FN(jbyteArray, saveState)(JNIEnv* env, jobject) {

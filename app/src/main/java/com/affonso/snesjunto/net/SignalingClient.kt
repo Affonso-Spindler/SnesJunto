@@ -2,6 +2,7 @@ package com.affonso.snesjunto.net
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -22,21 +23,47 @@ interface Signal {
     fun close()
 }
 
-data class Ticket(val code: String, val token: String)
+/** Vaga numa sala: o host tem a vaga 0; os convidados, 1 a 3 (controles 2 a 4). [players] é a capacidade da sala (2 ou 4). */
+data class Ticket(val code: String, val token: String, val slot: Int, val players: Int)
 
-class InviteException(message: String) : Exception(message)
+class InviteException(message: String, val status: Int = 0) : Exception(message)
 
-/** Fala com o servidor de convites (pasta `server/`). */
-class SignalingClient(baseUrl: String) {
+/** Separa o WebSocket por par. Para o convidado, há um único par: o host (0). */
+interface SignalHub {
+    var onPeer: (slot: Int, online: Boolean) -> Unit
+    /** Sempre o mesmo [Signal] para a mesma vaga. Fechá-lo só o desliga; o WebSocket continua aberto até [close]. */
+    fun peer(slot: Int): Signal
+    /** Só host: libera a vaga no servidor e derruba quem estiver nela. */
+    fun release(slot: Int)
+    fun close()
+}
+
+/** Fala com o servidor de convites (pasta `server/`). Com [saved], o convidado volta para a mesma vaga ao entrar de novo. */
+class SignalingClient(baseUrl: String, private val saved: SavedTickets? = null) {
     private val base = baseUrl.trimEnd('/')
     private val http = OkHttpClient.Builder().connectTimeout(10, TimeUnit.SECONDS).pingInterval(20, TimeUnit.SECONDS).build()
 
-    suspend fun create(): Ticket = call("/rooms") { Ticket(it.getString("code"), it.getString("token")) }
+    suspend fun create(players: Int): Ticket =
+        call("/rooms", JSONObject().put("players", players)) { Ticket(it.getString("code"), it.getString("token"), 0, players) }
 
-    suspend fun join(code: String): Ticket = call("/rooms/$code/join") { Ticket(code, it.getString("token")) }
+    suspend fun join(code: String): Ticket {
+        val token = saved?.tokenFor(code)
+        val ticket = try {
+            call("/rooms/$code/join", token?.let { JSONObject().put("token", it) }) {
+                Ticket(code, it.getString("token"), it.optInt("slot", 1), it.optInt("players", 2))
+            }
+        } catch (e: InviteException) {
+            if (e.status == 404) saved?.notFound(code)
+            throw e
+        }
+        saved?.joined(ticket)
+        return ticket
+    }
 
-    private suspend fun <T> call(path: String, read: (JSONObject) -> T): T =
-        request(Request.Builder().url(base + path).post(ByteArray(0).toRequestBody()).build(), read)
+    private suspend fun <T> call(path: String, body: JSONObject?, read: (JSONObject) -> T): T {
+        val bytes = body?.toString()?.toByteArray() ?: ByteArray(0)
+        return request(Request.Builder().url(base + path).post(bytes.toRequestBody(JSON)).build(), read)
+    }
 
     suspend fun iceServers(ticket: Ticket): List<PeerConnection.IceServer> = request(authorized(ticket, "ice")) { json ->
         val list = json.getJSONArray("iceServers")
@@ -55,10 +82,10 @@ class SignalingClient(baseUrl: String) {
             http.newCall(request).execute().use { r ->
                 when (r.code) {
                     200, 201 -> read(JSONObject(r.body!!.string()))
-                    401, 404 -> throw InviteException("Código inválido ou expirado. Peça um novo.")
-                    409 -> throw InviteException("Essa partida já tem dois jogadores.")
-                    429 -> throw InviteException("Muitas tentativas. Espere um minuto e tente de novo.")
-                    else -> throw InviteException("O servidor de convites não respondeu. Tente de novo.")
+                    401, 404 -> throw InviteException("Código inválido ou expirado. Peça um novo.", r.code)
+                    409 -> throw InviteException("Essa partida já está cheia.", r.code)
+                    429 -> throw InviteException("Muitas tentativas. Espere um minuto e tente de novo.", r.code)
+                    else -> throw InviteException("O servidor de convites não respondeu. Tente de novo.", r.code)
                 }
             }
         } catch (_: IOException) {
@@ -68,7 +95,7 @@ class SignalingClient(baseUrl: String) {
         }
     }
 
-    fun open(ticket: Ticket): Signal = Channel(authorized(ticket, "ws"))
+    fun open(ticket: Ticket): SignalHub = RoutedHub(Channel(authorized(ticket, "ws")), isHost = ticket.slot == 0)
 
     /** WebSocket que se reabre sozinho enquanto não for fechado. */
     private inner class Channel(private val request: Request) : Signal {
@@ -100,8 +127,47 @@ class SignalingClient(baseUrl: String) {
     }
 
     companion object {
+        private val JSON = "application/json".toMediaType()
+
         /** O código como digitado, sem espaços nem hífens, ou `null` se não tem o formato certo. */
         fun normalize(text: String): String? =
             text.filterNot { it.isWhitespace() || it == '-' }.uppercase().takeIf { Regex("[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{6}").matches(it) }
+    }
+}
+
+/**
+ * Reparte o canal com o servidor entre os pares. O servidor marca o que chega ao host com `from` (e o aviso `peer` com
+ * `slot`); o host endereça o que manda com `to`. O convidado só fala com o host, sem marcas.
+ */
+internal class RoutedHub(private val raw: Signal, private val isHost: Boolean) : SignalHub {
+    @Volatile override var onPeer: (slot: Int, online: Boolean) -> Unit = { _, _ -> }
+    private val peers = HashMap<Int, PeerSignal>()
+
+    init { raw.onText = ::route }
+
+    private fun route(text: String) {
+        val m = try { JSONObject(text) } catch (_: JSONException) { return }
+        val type = m.optString("type")
+        val slot = if (!isHost) 0 else m.optInt(if (type == "peer") "slot" else "from", -1)
+        if (isHost && slot !in 1..3) return
+        if (type == "peer") onPeer(slot, m.optBoolean("online")) else peer(slot).onText(text)
+    }
+
+    override fun peer(slot: Int): Signal = synchronized(peers) { peers.getOrPut(slot) { PeerSignal(slot) } }
+
+    override fun release(slot: Int) { if (isHost) raw.send(JSONObject().put("type", "release").put("slot", slot).toString()) }
+
+    override fun close() { raw.onText = {}; raw.close() }
+
+    private inner class PeerSignal(private val slot: Int) : Signal {
+        @Volatile override var onText: (String) -> Unit = {}
+
+        override fun send(text: String) {
+            if (!isHost) return raw.send(text)
+            val m = try { JSONObject(text) } catch (_: JSONException) { return }
+            raw.send(m.put("to", slot).toString())
+        }
+
+        override fun close() { onText = {} }
     }
 }

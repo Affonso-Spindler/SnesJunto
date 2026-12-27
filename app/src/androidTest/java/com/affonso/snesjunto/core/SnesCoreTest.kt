@@ -31,7 +31,7 @@ class SnesCoreTest {
             val r = Random(42)
             val hashes = ArrayList<Long>()
             for (f in 1..10_000) {
-                SnesCore.runFrame(r.nextInt(0x1000), r.nextInt(0x1000))
+                SnesCore.runFrame(r.nextInt(0x1000), r.nextInt(0x1000), 0, 0)
                 if (f % 300 == 0) hashes.add(SnesCore.stateHash())
             }
             SnesCore.unload()
@@ -44,9 +44,9 @@ class SnesCoreTest {
 
     @Test fun estadoRestauradoSegueIgual() {
         assertTrue(SnesCore.load(rom))
-        repeat(500) { SnesCore.runFrame(it and 0xFFF, 1) }
+        repeat(500) { SnesCore.runFrame(it and 0xFFF, 1, 0, 0) }
         val estado = SnesCore.saveState()
-        fun segue(): Long { for (f in 500 until 1000) SnesCore.runFrame(f and 0xFFF, 1); return SnesCore.stateHash() }
+        fun segue(): Long { for (f in 500 until 1000) SnesCore.runFrame(f and 0xFFF, 1, 0, 0); return SnesCore.stateHash() }
         val esperado = segue()
         assertTrue(SnesCore.loadState(estado))
         assertEquals(esperado, segue())
@@ -57,7 +57,7 @@ class SnesCoreTest {
         fun roda(salva: Boolean): Long {
             assertTrue(SnesCore.load(rom))
             val r = Random(7)
-            for (f in 1..3000) { SnesCore.runFrame(r.nextInt(0x1000), 0); if (salva && f % 97 == 0) SnesCore.saveState() }
+            for (f in 1..3000) { SnesCore.runFrame(r.nextInt(0x1000), 0, 0, 0); if (salva && f % 97 == 0) SnesCore.saveState() }
             return SnesCore.stateHash().also { SnesCore.unload() }
         }
         assertEquals(roda(false), roda(true))
@@ -66,10 +66,48 @@ class SnesCoreTest {
     @Test fun controle2AlteraEstado() {
         fun roda(p2: Int): Long {
             assertTrue(SnesCore.load(rom))
-            repeat(60) { SnesCore.runFrame(0, p2) }
+            repeat(60) { SnesCore.runFrame(0, p2, 0, 0) }
             return SnesCore.stateHash().also { SnesCore.unload() }
         }
         assertNotEquals(roda(0), roda(1))
+    }
+
+    private fun comMultitap(multitap: Boolean, p3: Int, p4: Int): Long {
+        assertTrue(SnesCore.load(rom))
+        SnesCore.setMultitap(multitap)
+        repeat(60) { SnesCore.runFrame(0, 0, p3, p4) }
+        return SnesCore.stateHash().also { SnesCore.unload() }
+    }
+
+    @Test fun controle3e4AlteramEstadoComMultitap() {
+        val parado = comMultitap(true, 0, 0)
+        assertNotEquals(parado, comMultitap(true, 1, 0))
+        assertNotEquals(parado, comMultitap(true, 0, 1))
+        assertNotEquals(comMultitap(true, 1, 0), comMultitap(true, 0, 1))
+    }
+
+    @Test fun controle3e4IgnoradosSemMultitap() {
+        val parado = comMultitap(false, 0, 0)
+        assertEquals(parado, comMultitap(false, 1, 0))
+        assertEquals(parado, comMultitap(false, 0, 1))
+    }
+
+    @Test fun multitapDeterministico() {
+        fun partida(): List<Long> {
+            assertTrue(SnesCore.load(rom))
+            SnesCore.setMultitap(true)
+            val r = Random(99)
+            val hashes = ArrayList<Long>()
+            for (f in 1..10_000) {
+                SnesCore.runFrame(r.nextInt(0x1000), r.nextInt(0x1000), r.nextInt(0x1000), r.nextInt(0x1000))
+                if (f % 300 == 0) hashes.add(SnesCore.stateHash())
+            }
+            SnesCore.unload()
+            return hashes
+        }
+        val primeira = partida()
+        assertTrue(primeira.toSet().size > 15)
+        assertEquals(primeira, partida())
     }
 
     @Test fun recusaEstadoInvalido() {

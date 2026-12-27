@@ -57,7 +57,8 @@ class EmulationLoop(@Volatile var source: InputSource, private val onFrame: (Int
             val now = System.nanoTime()
             // Muito atrasado (aparelho travou): segue do agora em vez de acelerar o jogo.
             if (deadline == 0L || now - deadline > MAX_LAG_NS) deadline = now
-            SnesCore.runFrame(inputs.p1, inputs.p2)
+            val p = inputs.pads
+            SnesCore.runFrame(p[0], p[1], p[2], p[3])
             onFrame(++frame)
             deadline += framePeriodNs()
         }

@@ -6,7 +6,7 @@ import java.io.IOException
 
 /** Um jogo aberto: laço, saves e, se houver, a partida online. */
 class GameSession(private val store: SaveStore, private val readPad: () -> Int) : CorePort {
-    private val solo = InputSource { FrameInputs(readPad(), 0) }
+    private val solo = InputSource { FrameInputs(intArrayOf(readPad(), 0, 0, 0)) }
 
     /** Aviso de quadro pronto, para a tela redesenhar. */
     @Volatile var onImage: () -> Unit = {}
@@ -21,9 +21,13 @@ class GameSession(private val store: SaveStore, private val readPad: () -> Int) 
 
     init { loop.start() }
 
-    /** Com [keepSaves] falso (convidado), nenhum save do aparelho é lido nem alterado. */
-    fun open(id: String, rom: ByteArray, keepSaves: Boolean = true): Boolean = loop.onCoreThread {
+    /**
+     * Com [keepSaves] falso (convidado), nenhum save do aparelho é lido nem alterado.
+     * [multitap] só na sala de "até 4", igual em todos os aparelhos.
+     */
+    fun open(id: String, rom: ByteArray, keepSaves: Boolean = true, multitap: Boolean = false): Boolean = loop.onCoreThread {
         if (!SnesCore.load(rom)) return@onCoreThread false
+        SnesCore.setMultitap(multitap)
         this.id = id
         if (keepSaves) {
             store.readSram(id)?.let(SnesCore::setSram)

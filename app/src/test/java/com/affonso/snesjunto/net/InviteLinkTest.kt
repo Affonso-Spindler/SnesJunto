@@ -23,6 +23,13 @@ class InviteLinkTest {
         )
     }
 
+    @Test fun `a mensagem da sala de ate 4 avisa quantos cabem`() {
+        assertEquals(
+            "🎮 *Bora jogar Super Bomberman 5?*\nAté 4 jogadores. Toque para entrar no SnesJunto\n\nCódigo: RDP TVE\nhttps://a.b/j/RDPTVE",
+            InviteLink.message("https://a.b", "RDPTVE", "Super Bomberman 5 (J)", players = 4),
+        )
+    }
+
     @Test fun `limpa so as marcas do fim do nome`() {
         assertEquals("Super Soccer", InviteLink.title("Super Soccer (USA) (Arcade) [!]"))
         assertEquals("Jogo (Teste) 2", InviteLink.title("Jogo (Teste) 2"))

@@ -1,8 +1,13 @@
 package com.affonso.snesjunto.core
 
 /**
- * Monta um LoROM de 32 KB que, a cada quadro, mistura os dois controles em $0010 e $0012,
- * pinta o fundo com o valor do controle 1 e o grava na SRAM.
+ * Monta um LoROM de 32 KB que, a cada quadro, mistura os controles 1 a 4 em $0010, $0012, $0014
+ * e $0016, pinta o fundo com o valor do controle 1 e o grava na SRAM.
+ *
+ * Os controles 3 e 4 seguem o protocolo do multitap na porta 2: com o bit 7 de $4201 em 1, a
+ * leitura automática traz o controle 2 em $421A e o 3 em $421E; com o bit em 0, o 4 (bit 0) e o
+ * 5 (bit 1) saem na leitura serial de $4017. Sem o multitap, $421E fica em 0 e a leitura serial
+ * só devolve 1: os controles 3 e 4 não mudam nada.
  */
 object TestRom {
     fun build(): ByteArray {
@@ -12,6 +17,7 @@ object TestRom {
         op(0xC2, 0x30)                          // REP #$30
         op(0xA2, 0xFF, 0x1F, 0x9A)              // LDX #$1FFF, TXS
         op(0x9C, 0x10, 0x00, 0x9C, 0x12, 0x00)  // STZ $0010, STZ $0012
+        op(0x9C, 0x14, 0x00, 0x9C, 0x16, 0x00)  // STZ $0014, STZ $0016
         op(0xE2, 0x20)                          // SEP #$20
         op(0xA9, 0x0F, 0x8D, 0x00, 0x21)        // brilho máximo
         op(0xA9, 0x01, 0x8D, 0x00, 0x42)        // leitura automática dos controles
@@ -25,6 +31,17 @@ object TestRom {
         op(0xC2, 0x20)
         op(0xAD, 0x10, 0x00, 0x0A, 0x6D, 0x18, 0x42, 0x8D, 0x10, 0x00)
         op(0xAD, 0x12, 0x00, 0x0A, 0x6D, 0x1A, 0x42, 0x8D, 0x12, 0x00)
+        op(0xAD, 0x14, 0x00, 0x0A, 0x6D, 0x1E, 0x42, 0x8D, 0x14, 0x00) // controle 3
+        op(0xE2, 0x20)
+        op(0xA9, 0x7F, 0x8D, 0x01, 0x42)        // $4201 bit 7 em 0: multitap passa aos controles 4 e 5
+        op(0xA2, 0x10, 0x00)                    // LDX #16
+        val serial = 0x8000 + code.size
+        op(0xAD, 0x17, 0x40, 0x4A)              // LDA $4017, LSR: bit 0 (controle 4) no carry
+        op(0x2E, 0x18, 0x00, 0x2E, 0x19, 0x00)  // ROL $0018, ROL $0019
+        op(0xCA, 0xD0, (serial - (0x8000 + code.size + 3)) and 0xFF) // DEX, BNE
+        op(0xA9, 0xFF, 0x8D, 0x01, 0x42)        // $4201 bit 7 de volta a 1
+        op(0xC2, 0x20)
+        op(0xAD, 0x16, 0x00, 0x0A, 0x6D, 0x18, 0x00, 0x8D, 0x16, 0x00) // controle 4
         op(0xE2, 0x20)
         op(0x4C, loop and 0xFF, loop shr 8)
 
