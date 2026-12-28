@@ -26,6 +26,8 @@ fun SettingsScreen(vm: AppViewModel) {
     BackHandler(onBack = vm::closeSettings)
     val activity = LocalActivityResultRegistryOwner.current as MainActivity
     val pads by vm.gamepads.connected.collectAsStateWithLifecycle()
+    val detected by vm.gamepads.detected.collectAsStateWithLifecycle()
+    val alwaysTouch by vm.gamepads.alwaysTouch.collectAsStateWithLifecycle()
     var selected by remember { mutableStateOf<String?>(null) }
     val pad = pads.firstOrNull { it.model == selected } ?: pads.firstOrNull()
     var mapping by remember(pad?.model) { mutableStateOf(pad?.let(vm.gamepads::mappingFor) ?: GamepadMapper.DEFAULT) }
@@ -51,16 +53,28 @@ fun SettingsScreen(vm: AppViewModel) {
     }) { padding ->
         LazyColumn(Modifier.padding(padding).fillMaxSize()) {
             item { ListItem({ Text("Licenças") }, Modifier.clickable(onClick = vm::openLicenses)); HorizontalDivider() }
+            item {
+                ListItem(
+                    headlineContent = { Text("Sempre mostrar o controle na tela") },
+                    supportingContent = { Text("Mesmo com um controle conectado.") },
+                    trailingContent = { Switch(alwaysTouch, vm.gamepads::setAlwaysTouch) },
+                    modifier = Modifier.clickable { vm.gamepads.setAlwaysTouch(!alwaysTouch) },
+                )
+                HorizontalDivider()
+            }
+            if (detected.isNotEmpty()) item { Text("Desligue o que não for controle, como o leitor de digital de alguns celulares; sem controle, o da tela aparece.", Modifier.padding(16.dp, 16.dp, 16.dp, 0.dp)) }
+            items(detected, key = { it.deviceId }) { p ->
+                ListItem(
+                    headlineContent = { Text(p.name) },
+                    supportingContent = { if (p.ignored) Text("Ignorado") },
+                    leadingContent = { RadioButton(p == pad, { selected = p.model }, enabled = !p.ignored) },
+                    trailingContent = { Switch(!p.ignored, { vm.gamepads.setIgnored(p, !it) }) },
+                    modifier = Modifier.clickable(enabled = !p.ignored) { selected = p.model },
+                )
+            }
             if (pad == null) {
                 item { Text("Nenhum controle conectado. Pareie o controle nas configurações de Bluetooth do Android e ele aparece aqui.", Modifier.padding(24.dp)) }
                 return@LazyColumn
-            }
-            items(pads, key = { it.deviceId }) { p ->
-                ListItem(
-                    headlineContent = { Text(p.name) },
-                    leadingContent = { RadioButton(p == pad, { selected = p.model }) },
-                    modifier = Modifier.clickable { selected = p.model },
-                )
             }
             item { HorizontalDivider(); Text("Sozinho, L2 salva e R2 carrega o último save, perguntando antes. Online, um toque em L2 manda um emoji amigável e em R2, uma provocação; quem convidou pode segurar L2 para salvar e R2 para carregar.", Modifier.padding(16.dp, 16.dp, 16.dp, 0.dp)); Text("Toque em um botão do SNES e aperte o botão desejado no controle.", Modifier.padding(16.dp)) }
             items(Buttons.NAMES.entries.toList(), key = { it.key }) { (button, name) ->
