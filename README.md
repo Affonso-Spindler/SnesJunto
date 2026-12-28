@@ -9,7 +9,7 @@ Emulador de Super Nintendo para Android, feito para jogar com amigos pela intern
 ## O que ele faz
 
 - Lê os jogos de uma pasta do celular (`.sfc`, `.smc` ou `.zip`).
-- Reconhece controles Bluetooth e permite trocar os botões. Sem controle, mostra os botões na tela.
+- Reconhece controles Bluetooth e permite trocar os botões. Os botões aparecem na tela até você usar um controle, e voltam quando você toca na tela.
 - Salva e carrega o jogo na hora, sozinho ou na partida online.
 - Chama até 3 amigos com um link, ou com um código de 6 caracteres.
 - Troca emojis durante a partida online.

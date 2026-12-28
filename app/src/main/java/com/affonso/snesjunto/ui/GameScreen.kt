@@ -8,6 +8,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Menu
@@ -19,6 +20,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -33,7 +36,7 @@ import kotlinx.coroutines.delay
 
 @Composable
 fun GameScreen(vm: AppViewModel) {
-    val pads by vm.gamepads.connected.collectAsStateWithLifecycle()
+    val padInUse by vm.gamepads.inUse.collectAsStateWithLifecycle()
     BackHandler { if (vm.confirmLoad) vm.answerLoad(false) else if (vm.menuOpen) vm.closeMenu() else vm.openMenu() }
     val room4 = vm.onlinePlayers > 2
     // Sala de "até 4": por alguns segundos ao começar, lembra qual controle é o seu.
@@ -57,7 +60,8 @@ fun GameScreen(vm: AppViewModel) {
             }
         }, modifier = Modifier.fillMaxSize())
 
-        if (pads.isEmpty()) TouchControls(vm.gamepads.mapper::onTouch)
+        if (padInUse) Box(Modifier.fillMaxSize().pointerInput(Unit) { awaitEachGesture { awaitFirstDown(); vm.gamepads.onScreenTouch() } })
+        else TouchControls(vm.gamepads.mapper::onTouch)
 
         IconButton(vm::openMenu, Modifier.align(Alignment.TopCenter)) {
             Icon(Icons.Default.Menu, "Menu", tint = Color.White.copy(alpha = .5f))
@@ -108,7 +112,7 @@ private fun EmojiBubble(emoji: String, from: String, modifier: Modifier) {
 private fun TouchControls(onMask: (Int) -> Unit) {
     val measurer = rememberTextMeasurer()
     DisposableEffect(Unit) { onDispose { onMask(0) } }
-    Canvas(Modifier.fillMaxSize().pointerInput(Unit) {
+    Canvas(Modifier.fillMaxSize().semantics { contentDescription = "Botões na tela" }.pointerInput(Unit) {
         awaitEachGesture {
             do {
                 val event = awaitPointerEvent()

@@ -22,9 +22,12 @@ class GamepadMapper(private val mapping: Map<Int, Int> = DEFAULT) {
         return true
     }
 
-    @Synchronized fun onAxis(deviceId: Int, x: Float, y: Float, hatX: Float, hatY: Float) {
-        axes[deviceId] = direction(x, Buttons.LEFT, Buttons.RIGHT) or direction(hatX, Buttons.LEFT, Buttons.RIGHT) or
+    /** Devolve se há alguma direção apertada. */
+    @Synchronized fun onAxis(deviceId: Int, x: Float, y: Float, hatX: Float, hatY: Float): Boolean {
+        val directions = direction(x, Buttons.LEFT, Buttons.RIGHT) or direction(hatX, Buttons.LEFT, Buttons.RIGHT) or
             direction(y, Buttons.UP, Buttons.DOWN) or direction(hatY, Buttons.UP, Buttons.DOWN)
+        axes[deviceId] = directions
+        return directions != 0
     }
 
     @Synchronized fun onDeviceRemoved(deviceId: Int) { keys.remove(deviceId); axes.remove(deviceId) }

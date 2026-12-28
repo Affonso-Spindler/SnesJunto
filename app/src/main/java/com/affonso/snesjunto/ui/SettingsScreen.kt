@@ -27,7 +27,7 @@ fun SettingsScreen(vm: AppViewModel) {
     val activity = LocalActivityResultRegistryOwner.current as MainActivity
     val pads by vm.gamepads.connected.collectAsStateWithLifecycle()
     var selected by remember { mutableStateOf<String?>(null) }
-    val pad = pads.firstOrNull { it.model == selected } ?: pads.firstOrNull()
+    val pad = pads.firstOrNull { it.model == selected } ?: pads.firstOrNull { !it.ignored } ?: pads.firstOrNull()
     var mapping by remember(pad?.model) { mutableStateOf(pad?.let(vm.gamepads::mappingFor) ?: GamepadMapper.DEFAULT) }
     var waiting by remember(pad?.model) { mutableStateOf<Int?>(null) }
 
@@ -58,11 +58,15 @@ fun SettingsScreen(vm: AppViewModel) {
             items(pads, key = { it.deviceId }) { p ->
                 ListItem(
                     headlineContent = { Text(p.name) },
+                    supportingContent = { Text(if (p.ignored) "Desligado: o jogo ignora este aparelho" else "Ligado") },
                     leadingContent = { RadioButton(p == pad, { selected = p.model }) },
+                    trailingContent = { Switch(!p.ignored, { vm.gamepads.setIgnored(p, !it) }) },
                     modifier = Modifier.clickable { selected = p.model },
                 )
             }
-            item { HorizontalDivider(); Text("Sozinho, L2 salva e R2 carrega o último save, perguntando antes. Online, um toque em L2 manda um emoji amigável e em R2, uma provocação; quem convidou pode segurar L2 para salvar e R2 para carregar.", Modifier.padding(16.dp, 16.dp, 16.dp, 0.dp)); Text("Toque em um botão do SNES e aperte o botão desejado no controle.", Modifier.padding(16.dp)) }
+            item { HorizontalDivider(); Text("Alguns celulares mostram o leitor de digital como se fosse um controle. Desligue aqui o que não for controle de verdade.", Modifier.padding(16.dp, 16.dp, 16.dp, 0.dp)) }
+            if (pad.ignored) return@LazyColumn
+            item { Text("Sozinho, L2 salva e R2 carrega o último save, perguntando antes. Online, um toque em L2 manda um emoji amigável e em R2, uma provocação; quem convidou pode segurar L2 para salvar e R2 para carregar.", Modifier.padding(16.dp, 16.dp, 16.dp, 0.dp)); Text("Toque em um botão do SNES e aperte o botão desejado no controle.", Modifier.padding(16.dp)) }
             items(Buttons.NAMES.entries.toList(), key = { it.key }) { (button, name) ->
                 val key = mapping.entries.firstOrNull { it.value == button }?.key
                 ListItem(
