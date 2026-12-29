@@ -65,7 +65,7 @@ fun SettingsScreen(vm: AppViewModel) {
                 item { Text("Nenhum controle conectado. Pareie o controle nas configurações de Bluetooth do Android e ele aparece aqui.", Modifier.padding(24.dp)) }
                 return@LazyColumn
             }
-            items(pads, key = { it.deviceId }) { p ->
+            items(pads, key = { "controle ${it.deviceId}" }) { p ->
                 ListItem(
                     headlineContent = { Text(p.name) },
                     supportingContent = { Text(if (p.ignored) "Desligado: o jogo ignora este aparelho" else "Ligado") },
