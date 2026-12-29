@@ -37,6 +37,7 @@ import kotlinx.coroutines.delay
 @Composable
 fun GameScreen(vm: AppViewModel) {
     val padInUse by vm.gamepads.inUse.collectAsStateWithLifecycle()
+    val alwaysTouch by vm.gamepads.alwaysTouch.collectAsStateWithLifecycle()
     BackHandler { if (vm.confirmLoad) vm.answerLoad(false) else if (vm.menuOpen) vm.closeMenu() else vm.openMenu() }
     val room4 = vm.onlinePlayers > 2
     // Sala de "até 4": por alguns segundos ao começar, lembra qual controle é o seu.
@@ -60,7 +61,7 @@ fun GameScreen(vm: AppViewModel) {
             }
         }, modifier = Modifier.fillMaxSize())
 
-        if (padInUse) Box(Modifier.fillMaxSize().pointerInput(Unit) { awaitEachGesture { awaitFirstDown(); vm.gamepads.onScreenTouch() } })
+        if (padInUse && !alwaysTouch) Box(Modifier.fillMaxSize().pointerInput(Unit) { awaitEachGesture { awaitFirstDown(); vm.gamepads.onScreenTouch() } })
         else TouchControls(vm.gamepads.mapper::onTouch)
 
         IconButton(vm::openMenu, Modifier.align(Alignment.TopCenter)) {

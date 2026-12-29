@@ -23,8 +23,8 @@ android {
         applicationId = "com.affonso.snesjunto"
         minSdk = 29
         targetSdk = 34
-        versionCode = 10
-        versionName = "2.0.1"
+        versionCode = 11
+        versionName = "2.0.2"
         buildConfigField("String", "SERVER_URL", "\"$serverUrl\"")
         // Os links de convite deste endereço abrem o app.
         manifestPlaceholders["inviteHost"] = serverUrl.takeIf { it.isNotEmpty() }?.let { uri(it).host } ?: "localhost"

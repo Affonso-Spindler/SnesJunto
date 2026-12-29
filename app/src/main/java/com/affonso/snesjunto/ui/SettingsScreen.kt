@@ -26,6 +26,7 @@ fun SettingsScreen(vm: AppViewModel) {
     BackHandler(onBack = vm::closeSettings)
     val activity = LocalActivityResultRegistryOwner.current as MainActivity
     val pads by vm.gamepads.connected.collectAsStateWithLifecycle()
+    val alwaysTouch by vm.gamepads.alwaysTouch.collectAsStateWithLifecycle()
     var selected by remember { mutableStateOf<String?>(null) }
     val pad = pads.firstOrNull { it.model == selected } ?: pads.firstOrNull { !it.ignored } ?: pads.firstOrNull()
     var mapping by remember(pad?.model) { mutableStateOf(pad?.let(vm.gamepads::mappingFor) ?: GamepadMapper.DEFAULT) }
@@ -51,6 +52,15 @@ fun SettingsScreen(vm: AppViewModel) {
     }) { padding ->
         LazyColumn(Modifier.padding(padding).fillMaxSize()) {
             item { ListItem({ Text("Licenças") }, Modifier.clickable(onClick = vm::openLicenses)); HorizontalDivider() }
+            item {
+                ListItem(
+                    headlineContent = { Text("Sempre mostrar o controle na tela") },
+                    supportingContent = { Text("Mesmo com um controle em uso.") },
+                    trailingContent = { Switch(alwaysTouch, vm.gamepads::setAlwaysTouch) },
+                    modifier = Modifier.clickable { vm.gamepads.setAlwaysTouch(!alwaysTouch) },
+                )
+                HorizontalDivider()
+            }
             if (pad == null) {
                 item { Text("Nenhum controle conectado. Pareie o controle nas configurações de Bluetooth do Android e ele aparece aqui.", Modifier.padding(24.dp)) }
                 return@LazyColumn

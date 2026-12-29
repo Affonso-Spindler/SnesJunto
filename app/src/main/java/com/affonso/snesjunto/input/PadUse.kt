@@ -17,7 +17,7 @@ class PadUse {
     fun onGone(deviceId: Int): Boolean = (current == deviceId).also { if (it) current = null }
 }
 
-private val FINGERPRINT = Regex("""fingerprint|goodix|\bfpc|(^|[-_ ])fp([-_ ]|$)""", RegexOption.IGNORE_CASE)
+private val FINGERPRINT = Regex("""^uinput-|fingerprint|goodix|\bfpc|(^|[-_ ])fp([-_ ]|$)""", RegexOption.IGNORE_CASE)
 
 /** Nomes usados por leitores de digital que se apresentam como controle. */
 fun isFingerprintReader(name: String) = FINGERPRINT.containsMatchIn(name)

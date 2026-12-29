@@ -32,7 +32,7 @@ class PadUseTest {
     }
 
     @Test fun reconheceLeitorDeDigitalPeloNome() {
-        for (n in listOf("uinput-fpc", "uinput-goodix", "uinput_goodix", "fpc1020", "goodix_fp", "Fingerprint Sensor", "xiaomi-fp")) assertTrue(n, isFingerprintReader(n))
+        for (n in listOf("uinput-elan", "uinput-fpc", "uinput-goodix", "uinput_goodix", "fpc1020", "goodix_fp", "Fingerprint Sensor", "xiaomi-fp")) assertTrue(n, isFingerprintReader(n))
         for (n in listOf("Xbox Wireless Controller", "8BitDo SN30 Pro", "Xiaomi Bluetooth Gamepad", "Wireless Controller", "FPS Gamepad", "")) assertFalse(n, isFingerprintReader(n))
     }
 

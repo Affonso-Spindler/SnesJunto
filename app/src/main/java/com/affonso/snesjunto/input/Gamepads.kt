@@ -10,6 +10,7 @@ import android.view.MotionEvent
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
+/** [ignored]: desligado nas configurações por não ser um controle (ex.: leitor de digital que o Android anuncia como gamepad). */
 data class Pad(val deviceId: Int, val name: String, val model: String, val ignored: Boolean = false)
 
 /** Controles conectados e seus mapeamentos, guardados por modelo. */
@@ -23,6 +24,10 @@ class Gamepads(context: Context) : InputManager.InputDeviceListener {
 
     /** Se a pessoa está jogando com um controle; senão, os botões ficam na tela. */
     val inUse: StateFlow<Boolean> = _inUse
+    private val _alwaysTouch = MutableStateFlow(prefs.getBoolean(ALWAYS_TOUCH, false))
+
+    /** Mostra os botões na tela mesmo com um controle em uso. */
+    val alwaysTouch: StateFlow<Boolean> = _alwaysTouch
     val mapper = GamepadMapper()
     private val triggers = Triggers()
 
@@ -51,6 +56,11 @@ class Gamepads(context: Context) : InputManager.InputDeviceListener {
         prefs.edit().putBoolean(IGNORED + pad.model, ignored).apply()
         refresh()
         if (ignored) _connected.value.filter { it.model == pad.model }.forEach { drop(it.deviceId) }
+    }
+
+    fun setAlwaysTouch(on: Boolean) {
+        prefs.edit().putBoolean(ALWAYS_TOUCH, on).apply()
+        _alwaysTouch.value = on
     }
 
     private fun isIgnored(deviceId: Int) = _connected.value.any { it.deviceId == deviceId && it.ignored }
@@ -130,5 +140,8 @@ class Gamepads(context: Context) : InputManager.InputDeviceListener {
         _connected.value = pads
     }
 
-    private companion object { const val IGNORED = "ignorar:" }
+    private companion object {
+        const val IGNORED = "ignorar:"
+        const val ALWAYS_TOUCH = "sempre_tela"
+    }
 }
